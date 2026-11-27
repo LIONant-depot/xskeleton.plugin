@@ -105,7 +105,7 @@ namespace xskeleton_desc::merge
 
             const bool bAuto    = !pOv || pOv->m_Kind == bone_kind::AUTO;      // (R170: Kind says it; Auto keeps what the old Type/Expose said)
             const bool bVirtual = bAuto ? (pOv ? (pOv->m_Type == bone_type::VIRTUAL) : IsVBoneTag(Src.m_Name)) : pOv->m_Kind == bone_kind::VIRTUAL;
-            const bool bSocket  = bAuto ? (pOv && pOv->m_bExpose) : pOv->m_Kind == bone_kind::SOCKET;
+            const bool bSocket  = pOv && pOv->m_bExpose;
 
             merged_bone Bone;
             Bone.m_Name            = (pOv && !pOv->m_Rename.empty()) ? pOv->m_Rename : StripVBoneTag(Src.m_Name);

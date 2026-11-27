@@ -64,7 +64,6 @@ namespace xskeleton_editor
         render_color_mode   m_ColorMode         = render_color_mode::KIND_RENDER;      // R170: what each bone is, at a glance
         std::string         m_ActiveLayer;                      // the mask layer whose weights the hierarchy shows and Active Layer colouring visualises
         bool                m_bHideRig          = false;        // R170: the bone kinds that can be taken out of the view
-        bool                m_bHideSocket       = false;
         bool                m_bHideVirtual      = false;
         std::string         m_KindCounts;                       // (shown: how many bones of each kind)
 
@@ -77,7 +76,6 @@ namespace xskeleton_editor
         , obj_member<"ActiveLayer",         &view_settings::m_ActiveLayer, member_help<"The mask layer (by name) whose weights the hierarchy shows; empty shows none.">>
         , obj_member<"BoneKinds",           &view_settings::m_KindCounts, member_flags<flags::SHOW_READONLY>, member_help<"How many bones of each kind (R170): set a bone's Kind in its descriptor entry when Auto gets it wrong">>
         , obj_member<"HideRig",             &view_settings::m_bHideRig, member_help<"Rig bones (controls: no vertices, children) are not drawn">>
-        , obj_member<"HideSocket",          &view_settings::m_bHideSocket, member_help<"Socket bones (attach points: no vertices, at a chain's end) are not drawn">>
         , obj_member<"HideVirtual",         &view_settings::m_bHideVirtual, member_help<"Virtual bones (no animation data) are not drawn">>
         )
     };
@@ -232,6 +230,7 @@ namespace xskeleton_editor
             m_hExpose  = m_Parser.addOption("Expose",  "true: the bone is a socket",                  false, 1);
             m_hLOD     = m_Parser.addOption("LOD",     "The highest LOD the bone is active at",       false, 1);
             m_hIntent  = m_Parser.addOption("Intent",  "What the bone is for: auto (from its name), none, motion, facing, lookat, iktarget", false, 1);
+            m_hKind    = m_Parser.addOption("Kind",    "What the bone is (R170): unknown (auto), bone, virtual, rig", false, 1);
         }
 
         static bool ParseIntent(const std::string& Text, xskeleton_desc::bone_intent& Out) noexcept
@@ -260,7 +259,10 @@ namespace xskeleton_editor
             const bool bRename = xeditor::cmd_util::GetArg(m_Parser, m_hRename, Rename), bVirtual = xeditor::cmd_util::GetArg(m_Parser, m_hVirtual, Virtual);
             const bool bDelete = xeditor::cmd_util::GetArg(m_Parser, m_hDelete, Delete), bExpose = xeditor::cmd_util::GetArg(m_Parser, m_hExpose, Expose), bLOD = xeditor::cmd_util::GetArg(m_Parser, m_hLOD, LOD);
             const bool bIntent = xeditor::cmd_util::GetArg(m_Parser, m_hIntent, Intent);
-            if (!bRename && !bVirtual && !bDelete && !bExpose && !bLOD && !bIntent) return "SetBone: nothing to change";
+            std::string KindS; const bool bKind = xeditor::cmd_util::GetArg(m_Parser, m_hKind, KindS);
+            if (!bRename && !bVirtual && !bDelete && !bExpose && !bLOD && !bIntent && !bKind) return "SetBone: nothing to change";
+            using bk = xskeleton_desc::bone_kind; bk NewKind = bk::AUTO;
+            if (bKind) { if (KindS == "unknown" || KindS == "auto") NewKind = bk::AUTO; else if (KindS == "bone") NewKind = bk::REGULAR; else if (KindS == "virtual") NewKind = bk::VIRTUAL; else if (KindS == "rig") NewKind = bk::RIG; else return "SetBone: Kind takes unknown, bone, virtual or rig"; }
             xskeleton_desc::bone_intent NewIntent{};
             if (bIntent && !ParseIntent(Intent, NewIntent)) return "SetBone: Intent takes auto, none, motion, facing, lookat or iktarget";
 
@@ -278,6 +280,7 @@ namespace xskeleton_editor
                 if (bDelete)  B.m_bDeleteBone = bD;
                 if (bExpose)  B.m_bExpose     = bE;
                 if (bIntent)  B.m_Intent      = NewIntent;
+                if (bKind)    B.m_Kind        = NewKind;
                 if (bLOD)
                 {
                     B.m_LODLevel = iLOD;
@@ -288,7 +291,7 @@ namespace xskeleton_editor
             return {};
         }
 
-        xcmdline::parser::handle m_hRename, m_hVirtual, m_hDelete, m_hExpose, m_hLOD, m_hIntent;
+        xcmdline::parser::handle m_hRename, m_hVirtual, m_hDelete, m_hExpose, m_hLOD, m_hIntent, m_hKind;
     };
 
     // MatchLOD: every descendant of the named bones gets exactly the bone's own LOD
@@ -505,10 +508,6 @@ namespace xskeleton_editor
         void ResolveKinds(const xskeleton::skeleton& Skeleton, const xskeleton_desc::descriptor* pDesc) noexcept
         {
             const auto Bones = Skeleton.getBones(); const int n = int(Bones.size());
-            std::vector<std::uint8_t> Skinned(n, 0), Below(n, 0), Children(n, 0);
-            bool bAny = false;
-            for (int i = 0; i < n; ++i) { Skinned[i] = !Bones[i].m_InvBindPose.isIdentity(); bAny |= Skinned[i] != 0; if (Bones[i].m_iParent >= 0) ++Children[Bones[i].m_iParent]; }
-            for (int i = n - 1; i > 0; --i) if (const int p = Bones[i].m_iParent; p >= 0) Below[p] |= Skinned[i] | Below[i];
             m_Kinds.assign(n, std::uint8_t(resolved_kind::UNKNOWN));
             int Count[int(resolved_kind::COUNT)] = {};
             for (int i = 0; i < n; ++i)
@@ -517,12 +516,8 @@ namespace xskeleton_editor
                 const xskeleton_desc::bone* pOv = nullptr;
                 if (pDesc) if (auto It = m_RawNames.find(Skeleton.getBoneNames()[i].m_NameHash); It != m_RawNames.end()) pOv = FindBoneOverride(pDesc->m_RootBone, It->second);
                 if (pOv && pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)
-                    K = pOv->m_Kind == xskeleton_desc::bone_kind::REGULAR ? rk::REGULAR : pOv->m_Kind == xskeleton_desc::bone_kind::VIRTUAL ? rk::VIRTUAL : pOv->m_Kind == xskeleton_desc::bone_kind::RIG ? rk::RIG : rk::SOCKET;
+                    K = pOv->m_Kind == xskeleton_desc::bone_kind::REGULAR ? rk::REGULAR : pOv->m_Kind == xskeleton_desc::bone_kind::VIRTUAL ? rk::VIRTUAL : rk::RIG;
                 else if (Bones[i].m_Flags.m_bVirtual) K = rk::VIRTUAL;
-                else if (Bones[i].m_Flags.m_bSocket)  K = rk::SOCKET;
-                else if (!bAny)                       K = rk::UNKNOWN;
-                else if (Skinned[i] || Below[i])      K = rk::SKINNED;
-                else                                  K = Children[i] ? rk::RIG : rk::SOCKET;
                 m_Kinds[i] = std::uint8_t(K); ++Count[int(K)];
             }
             m_Settings.m_KindCounts = std::format("{} bones", n);
@@ -1262,6 +1257,41 @@ namespace xskeleton_editor
         }
 
         // What the Skeleton editor adds to a shared tree row: the intent icon, rename, the context menu, the Sock/Virt/Del/LOD/Weight columns
+        // The Kind cell (R170, Tomas 2026-11-27): the bone's kind as an icon, what it means on hover, a click picks it
+        void BoneRowKind(const xskeleton::skeleton& Skeleton, int Row, std::string& Pending) noexcept
+        {
+            ImGui::TableSetColumnIndex(0);
+            const auto& R = m_BoneRows[Row];
+            const int K = R.m_iBone >= 0 && R.m_iBone < int(m_Kinds.size()) ? m_Kinds[std::size_t(R.m_iBone)] : 0;
+            const float  S   = ImGui::GetTextLineHeight();
+            const ImVec2 Min = ImGui::GetCursorScreenPos();
+            ImGui::PushID(R.m_Name.c_str());
+            const bool bClick = ImGui::InvisibleButton("##kind", ImVec2(ImGui::GetContentRegionAvail().x, S));
+            auto& DL = *ImGui::GetWindowDrawList();
+            const ImVec2 C(Min.x + ImGui::GetItemRectSize().x * 0.5f, Min.y + S * 0.5f); const float r = S * 0.36f;
+            switch (resolved_kind(K))
+            {
+            case resolved_kind::REGULAR: DL.AddQuadFilled(ImVec2(C.x, C.y - r), ImVec2(C.x + r, C.y), ImVec2(C.x, C.y + r), ImVec2(C.x - r, C.y), KindColor(resolved_kind::REGULAR)); break;    // a solid diamond: a bone
+            case resolved_kind::VIRTUAL: DL.AddCircle(C, r, KindColor(resolved_kind::VIRTUAL), 12, 2.0f); break;                                                                                // a hollow ring: nothing behind it but code
+            case resolved_kind::RIG:     DL.AddRectFilled(ImVec2(C.x - r, C.y - r), ImVec2(C.x + r, C.y + r), KindColor(resolved_kind::RIG), 2.0f); break;                                    // a square: a control
+            default: { const ImVec2 Ts = ImGui::CalcTextSize("?"); DL.AddText(ImVec2(C.x - Ts.x * 0.5f, C.y - Ts.y * 0.5f), IM_COL32(170, 170, 170, 255), "?"); } break;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_KindHelp[K]);
+            if (bClick) ImGui::OpenPopup("##kindmenu");
+            if (ImGui::BeginPopup("##kindmenu"))
+            {
+                const auto Targets = EditTargets(Skeleton, R.m_iBone, R.m_Name);
+                static constexpr std::pair<resolved_kind, const char*> Items[] { {resolved_kind::REGULAR, "bone"}, {resolved_kind::VIRTUAL, "virtual"}, {resolved_kind::RIG, "rig"}, {resolved_kind::UNKNOWN, "unknown"} };
+                for (auto& [V, pArg] : Items)
+                {
+                    if (ImGui::MenuItem(g_KindNames[int(V)], nullptr, int(V) == K)) Pending = std::format("SetBone -Bones {} -Kind {}", Targets, pArg);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_KindHelp[int(V)]);
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::PopID();
+        }
+
         void BoneRowExtras(const xskeleton::skeleton& Skeleton, int Row, int iLayer, std::string& Pending) noexcept
         {
             auto& D = *Desc();
@@ -1348,8 +1378,7 @@ namespace xskeleton_editor
                 if (ImGui::Checkbox(pId, &V)) Pending = std::format("SetBone -Bones {} -{} {}", EditTargets(Skeleton, iBone, Raw), pOption, V ? "true" : "false");
                 ImGui::PopID();
             };
-            Check(1, "##expose",  bExpose,  "Expose");
-            Check(2, "##virtual", bVirtual, "Virtual");
+            Check(2, "##expose",  bExpose,  "Expose");
             Check(3, "##delete",  bDelete,  "Delete");
 
             ImGui::TableSetColumnIndex(4);
@@ -1401,9 +1430,9 @@ namespace xskeleton_editor
             if (ImGui::BeginTable("##Bones", iLayer >= 0 ? 6 : 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 34.0f);
                 ImGui::TableSetupColumn("Bone", ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn("Sock", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-                ImGui::TableSetupColumn("Virt", ImGuiTableColumnFlags_WidthFixed, 34.0f);
                 ImGui::TableSetupColumn("Del",  ImGuiTableColumnFlags_WidthFixed, 34.0f);
                 ImGui::TableSetupColumn("LOD",  ImGuiTableColumnFlags_WidthFixed, 80.0f);
                 if (iLayer >= 0) ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, 70.0f);
@@ -1412,6 +1441,8 @@ namespace xskeleton_editor
                 H.m_Select    = [this](int iBone, bool bCtrl, bool bShift) { Select(iBone, bCtrl, bShift); };
                 H.m_HideLabel = [this](int Row) { return m_RenamingBone == m_BoneRows[Row].m_Name; };
                 H.m_AfterItem = [&](int Row, bool) { BoneRowExtras(*pSkeleton, Row, iLayer, Pending); };
+                H.m_BeforeItem = [&](int Row) { BoneRowKind(*pSkeleton, Row, Pending); };
+                m_BoneTree.m_TreeColumn = 1;
                 m_BoneTree.Render(m_BoneRows, m_Selected, m_iHovered, H);
                 ImGui::EndTable();
             }
@@ -1522,7 +1553,7 @@ namespace xskeleton_editor
             auto Style = m_Scene.Style();
             ResolveKinds(*pSkeleton, Desc());      // (each frame: a Kind just set shows without a compile)
             Style.m_Kinds = m_Kinds;
-            Style.m_HideKinds = std::uint8_t((m_Settings.m_bHideRig ? 1u << int(resolved_kind::RIG) : 0u) | (m_Settings.m_bHideSocket ? 1u << int(resolved_kind::SOCKET) : 0u) | (m_Settings.m_bHideVirtual ? 1u << int(resolved_kind::VIRTUAL) : 0u));
+            Style.m_HideKinds = std::uint8_t((m_Settings.m_bHideRig ? 1u << int(resolved_kind::RIG) : 0u) | (m_Settings.m_bHideVirtual ? 1u << int(resolved_kind::VIRTUAL) : 0u));
             const int iLayer = m_Settings.m_ColorMode == render_color_mode::ACTIVE_LAYER_RENDER && !m_Settings.m_ActiveLayer.empty() ? pSkeleton->findMaskGroupIndex(xstrtool::CRC32(m_Settings.m_ActiveLayer)) : -1;
             BuildWedgeGeometry    (*pSkeleton, m_Scaled, m_IsTwist, Style, m_Selected, m_Scene.m_Radius, m_Settings.m_ColorMode, iLayer, m_iHovered, m_Outline);
             BuildWedgeFillGeometry(*pSkeleton, m_Scaled, m_IsTwist, Style, m_Selected, m_Scene.m_Radius, m_Settings.m_ColorMode, iLayer, m_iHovered, m_Fill);

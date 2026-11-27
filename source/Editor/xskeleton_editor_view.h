@@ -59,18 +59,20 @@ namespace xskeleton_editor
 
     // What a bone is, as the editor resolved it (R170): the user's Kind, else worked out. SKINNED: has vertices, but whether it is animated
     // (Regular) or not (Virtual) needs an animation. UNKNOWN: no skin data at all, nothing to go by.
-    enum class resolved_kind : std::uint8_t { UNKNOWN, SKINNED, REGULAR, VIRTUAL, RIG, SOCKET, COUNT };
-    inline constexpr const char* g_KindNames[] = { "Unknown", "Skinned (animation unknown)", "Regular", "Virtual", "Rig", "Socket" };
+    enum class resolved_kind : std::uint8_t { UNKNOWN, REGULAR, VIRTUAL, RIG, COUNT };
+    inline constexpr const char* g_KindNames[] = { "Unknown", "Bone", "Virtual", "Rig" };
+    inline constexpr const char* g_KindHelp[]  = { "Unknown: not known yet - click to say what it is"
+                                                 , "Bone: skinned (moves vertices) and animated"
+                                                 , "Virtual: driven by code (IK, physics, a constraint): no animation data"
+                                                 , "Rig: a control - moves no vertices; used to drive the character" };
     inline std::uint32_t KindColor(resolved_kind K) noexcept
     {
         switch (K)
         {
         case resolved_kind::REGULAR: return IM_COL32(255, 255, 255, 255);   // white: the body
-        case resolved_kind::SKINNED: return IM_COL32(200, 200, 200, 255);   // light grey: the body, not yet known if animated
         case resolved_kind::VIRTUAL: return IM_COL32(255, 180,  84, 255);   // orange: the old virtual colour
         case resolved_kind::RIG:     return IM_COL32( 80, 160, 255, 255);   // blue: controls
-        case resolved_kind::SOCKET:  return IM_COL32( 60, 220, 120, 255);   // green: attach points
-        default:                     return IM_COL32(150, 150, 150, 255);
+        default:                     return IM_COL32(255, 255, 255, 255);   // unknown: drawn as a bone (grey on grey hid the arms' twist bones)
         }
     }
 

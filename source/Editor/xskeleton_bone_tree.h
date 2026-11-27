@@ -22,6 +22,7 @@ namespace xskeleton_editor
             std::function<void(int iBone, bool bCtrl, bool bShift)> m_Select;                  // a click on a row with a runtime bone
             std::function<void(int iRow, bool bOpen)>               m_AfterItem;               // right after the tree item (icons, rename, menus, other columns); may be empty
             std::function<bool(int iRow)>                           m_HideLabel;               // the label is drawn by the hook (a rename box); may be empty
+            std::function<void(int iRow)>                           m_BeforeItem;              // the columns before the tree's (TreeColumn > 0); may be empty
         };
 
         // Call once per frame before Render: brings a bone hovered or newly selected in the 3D view (not in the tree) into view
@@ -50,6 +51,7 @@ namespace xskeleton_editor
         }
 
         bool m_bTreeHovered = false;    // the mouse is over a row (last Render)
+        int  m_TreeColumn   = 0;        // the table column the tree is in (columns before it are the BeforeItem hook's)
 
     private:
         void Node(const std::vector<row>& Rows, int r, const std::set<int>& Selected, int& Hovered, const hooks& H) noexcept
@@ -58,7 +60,8 @@ namespace xskeleton_editor
             const bool bKids = !m_Children[r].empty(), bSelected = R.m_iBone >= 0 && Selected.count(R.m_iBone);
             ImGui::TableNextRow();
             if (R.m_iBone >= 0 && R.m_iBone == Hovered) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
-            ImGui::TableSetColumnIndex(0);
+            if (H.m_BeforeItem) H.m_BeforeItem(r);
+            ImGui::TableSetColumnIndex(m_TreeColumn);
             ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen;
             if (bSelected) Flags |= ImGuiTreeNodeFlags_Selected;
             if (!bKids)    Flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;

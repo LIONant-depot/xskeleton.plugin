@@ -87,16 +87,15 @@ namespace xskeleton_desc
     , xproperty::settings::enum_item("VIRTUAL", bone_type::VIRTUAL)
     };
 
-    // What a bone is (R170, Tomas 2026-11-27): Regular (skinned and animated), Virtual (procedural: no animation data), Rig (no vertices:
-    // a control), Socket (an attach point: no vertices, may be animated). Auto: worked out from the skins and animations when there are any.
-    // Never from the bone's name.
-    enum class bone_kind : std::uint8_t { AUTO, REGULAR, VIRTUAL, RIG, SOCKET };
+    // What a bone is (R170, Tomas 2026-11-27): a Bone (skinned and animated), Virtual (procedural: no animation data), Rig (no vertices: a
+    // control). Auto: not known yet (worked out from the skins and animations when there are any; never from the bone's name). Whether it
+    // is a socket (an attach point) is its own flag, Expose: any bone can be one.
+    enum class bone_kind : std::uint8_t { AUTO, REGULAR, VIRTUAL, RIG };
     static constexpr auto bone_kind_v = std::array
     { xproperty::settings::enum_item("Auto",    bone_kind::AUTO)
-    , xproperty::settings::enum_item("Regular", bone_kind::REGULAR)
+    , xproperty::settings::enum_item("Bone",    bone_kind::REGULAR)
     , xproperty::settings::enum_item("Virtual", bone_kind::VIRTUAL)
     , xproperty::settings::enum_item("Rig",     bone_kind::RIG)
-    , xproperty::settings::enum_item("Socket",  bone_kind::SOCKET)
     };
 
     // A sparse override entry for one imported bone, matched BY NAME against the raw import (see
@@ -121,9 +120,9 @@ namespace xskeleton_desc
         ( "Bone", bone
         , obj_member<"Name",         &bone::m_Name, member_flags< flags::SHOW_READONLY> >
         , obj_member<"Rename",       &bone::m_Rename >
-        , obj_member<"Kind",         &bone::m_Kind, member_enum_span<bone_kind_v>, member_help<"What the bone is. Auto: from the skins (no vertices: Rig, or Socket at a chain's end) and the animations (no animation data: Virtual). Regular: skinned and animated. Virtual: driven by code, no animation data. Rig: a control, no vertices. Socket: an attach point (a prop in the hand)"> >
+        , obj_member<"Kind",         &bone::m_Kind, member_enum_span<bone_kind_v>, member_help<"What the bone is. Bone: skinned and animated. Virtual: driven by code, no animation data. Rig: a control, no vertices. Auto: not known yet (from the skins and animations when there are any)"> >
         , obj_member<"Type",         &bone::m_Type, member_enum_span<bone_type_v>, member_flags<flags::DONT_SHOW> >
-        , obj_member<"Expose",       &bone::m_bExpose, member_flags<flags::DONT_SHOW> >
+        , obj_member<"Expose",       &bone::m_bExpose, member_help<"A socket: an attach point (a prop in the hand). Any bone can be one"> >
         , obj_member<"DeleteBone",   &bone::m_bDeleteBone >
         , obj_member<"LODLevel",     &bone::m_LODLevel >
         , obj_member<"Intent",       &bone::m_Intent, member_enum_span<bone_intent_v> >
