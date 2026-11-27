@@ -402,7 +402,7 @@ namespace xskeleton_editor
 
     // Virtual bones are dashed by only emitting alternating sub-segments along the edge - LINE_LIST
     // has no native dash support, so this approximates it geometrically.
-    inline void EmitEdge(std::vector<e19::draw_vert>& Verts, const xmath::fvec3& A, const xmath::fvec3& B, bool bDashed, const wedge_style& Style, bool bSelected, bool bHovered, std::uint32_t BaseColor)
+    inline void EmitEdge(std::vector<e19::draw_vert>& Verts, const xmath::fvec3& A, const xmath::fvec3& B, bool bDashed, const wedge_style& Style, bool bSelected, bool bHovered, std::uint32_t BaseColor, int Splits = 6)
     {
         auto ColorAt = [&](const xmath::fvec3& P) { return VertexColor(Style, P, bSelected, bHovered, BaseColor); };
 
@@ -412,7 +412,6 @@ namespace xskeleton_editor
             return;
         }
 
-        constexpr int Splits = 6;
         for (int i = 0; i < Splits; i += 2)
         {
             const float t0 = float(i)     / float(Splits);
@@ -492,7 +491,7 @@ namespace xskeleton_editor
             {
                 if (Style.Hidden(iParent)) continue;
                 const bool bSel = SelectedBones.count(iParent) != 0, bHov = iParent == HoveredBone;
-                EmitEdge(Verts, A, B, !bSel, Style, bSel, bHov, ResolveBoneColor(Skeleton, iParent, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds));
+                EmitEdge(Verts, A, B, !bSel, Style, bSel, bHov, ResolveBoneColor(Skeleton, iParent, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds), 24);     // (dashes a quarter the size: Tomas 2026-11-27)
                 continue;
             }
 
