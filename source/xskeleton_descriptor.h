@@ -337,7 +337,7 @@ namespace xskeleton_desc
         bone                         m_RootBone      = {};    // A skeleton has exactly one root (matches the existing runtime convention: bone 0 is always the sole root) - reached through this field rather than through someone else's m_Bones, but otherwise an ordinary `bone`, same shape as any other.
         std::vector<mask_group>     m_MaskGroups    = {};
         bool                        m_bAutoKinds    = true;   // R170: a bone whose Kind is Auto takes the kind worked out from the skin weights; off: Unknown until set
-        bool                        m_bDropUnusedRig = true;  // R170: Rig bones are left out of the compiled skeleton (the root, sockets and bones with an intent stay)
+        bool                        m_bDropUnusedRig = false; // R170: Rig bones are left out of the compiled skeleton (the root, sockets and bones with an intent stay). Off by default: on, an existing skeleton shrinks and its skins must be recompiled (they do not depend on it yet)
         bool                        m_bCompactTree  = false;  // the bone tree is too deep for xproperty's paths: RootBone is empty in the properties, the tree follows as the "BoneOverrides" table
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
