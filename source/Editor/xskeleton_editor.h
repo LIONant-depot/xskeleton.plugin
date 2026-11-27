@@ -523,7 +523,7 @@ namespace xskeleton_editor
                     K = pOv->m_Kind == xskeleton_desc::bone_kind::REGULAR ? rk::REGULAR : pOv->m_Kind == xskeleton_desc::bone_kind::VIRTUAL ? rk::VIRTUAL : rk::RIG;
                 else if (Bones[i].m_Flags.m_bVirtual) K = rk::VIRTUAL;
                 else if (auto It = m_RawNames.find(Skeleton.getBoneNames()[i].m_NameHash); It != m_RawNames.end())
-                    if (auto A = Auto.find(It->second); A != Auto.end()) K = A->second == "Bone" ? rk::REGULAR : A->second == "Rig" ? rk::RIG : rk::UNKNOWN;
+                    if (auto A = Auto.find(It->second); A != Auto.end()) K = A->second == "Bone" ? rk::REGULAR : A->second == "Rig" ? rk::RIG : A->second == "Virtual" ? rk::VIRTUAL : rk::UNKNOWN;
                 m_Kinds[i] = std::uint8_t(K); ++Count[int(K)];
             }
             m_Settings.m_KindCounts = std::format("{} bones", n);

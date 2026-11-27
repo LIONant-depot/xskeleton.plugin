@@ -47,6 +47,8 @@ namespace xskeleton_compiler
             Settings.m_pGeom                  = &Geom;
             Settings.m_bGenerateTBNInformation = false;
             Settings.m_bGenerateNormals       = false;
+            xraw3d::assimp_v3::importer::anim_list Anims;        // R170: the file's clips too - a skinned bone no clip moves is Virtual
+            Settings.m_pAnims                 = &Anims;
 
             if (auto Err = Importer.Import(Path, Settings); Err)
                 return xerr::create_f<state, "Failed to import the asset">(Err);
@@ -57,6 +59,27 @@ namespace xskeleton_compiler
                     if (V.m_Weight[j].m_Weight > 0.0f && V.m_Weight[j].m_iBone >= 0 && V.m_Weight[j].m_iBone < int(Geom.m_Bone.size()))
                         m_Weighted.insert(Geom.m_Bone[std::size_t(V.m_Weight[j].m_iBone)].m_Name);
             LogMessage(xresource_pipeline::msg_type::INFO, std::format("Skin weights: {} bones move vertices{}", m_Weighted.size(), m_Weighted.empty() ? " (no meshes or no weights in the file: Bone vs Rig unknown)" : ""));
+
+            m_Animated.clear(); m_nClips = 0;
+            for (const auto& A : Anims)
+            {
+                if (A.m_nFrames < 2 || A.m_Bone.empty()) continue;
+                ++m_nClips;
+                const std::size_t nB = A.m_Bone.size();
+                for (std::size_t b = 0; b < nB; ++b)
+                {
+                    if (m_Animated.count(A.m_Bone[b].m_Name)) continue;
+                    const auto& K0 = A.m_KeyFrame[b];
+                    for (int f = 1; f < A.m_nFrames; ++f)
+                    {
+                        const auto& K = A.m_KeyFrame[std::size_t(f) * nB + b];
+                        const float dP = (K.m_Position - K0.m_Position).Length(), dS = (K.m_Scale - K0.m_Scale).Length();
+                        const float Dot = std::abs(K.m_Rotation.m_X * K0.m_Rotation.m_X + K.m_Rotation.m_Y * K0.m_Rotation.m_Y + K.m_Rotation.m_Z * K0.m_Rotation.m_Z + K.m_Rotation.m_W * K0.m_Rotation.m_W);
+                        if (dP > 1e-5f || dS > 1e-5f || Dot < 1.0f - 1e-6f) { m_Animated.insert(A.m_Bone[b].m_Name); break; }
+                    }
+                }
+            }
+            LogMessage(xresource_pipeline::msg_type::INFO, std::format("Clips in the file: {} ({} bones move in them){}", m_nClips, m_Animated.size(), m_nClips ? "" : " - Bone vs Virtual unknown"));
 
             return {};
         }
@@ -389,7 +412,9 @@ namespace xskeleton_compiler
                 }
                 m_Details.m_AutoKinds.clear();
                 for (int i = 0; i < n; ++i)
-                    m_Details.m_AutoKinds.push_back(m_Weighted.empty() ? "Unknown" : Deform[i] ? "Bone" : Kids[i] ? "Rig" : "Unknown");
+                    m_Details.m_AutoKinds.push_back(m_Weighted.empty() ? "Unknown"
+                                                  : Deform[i] ? (m_nClips && !m_Animated.count(m_Skeleton.m_Bone[i].m_Name) ? "Virtual" : "Bone")     // (skinned: no clip moves it = Virtual; no clips: Bone)
+                                                  : Kids[i] ? "Rig" : "Unknown");
 
                 // DropRig: every bone that is Rig (the user's Kind, else the automatic one); never the root, a socket or a bone with an intent
                 m_DropRig.clear();
@@ -640,6 +665,8 @@ namespace xskeleton_compiler
         xskeleton::skeleton          m_FinalSkeleton;
         xraw3d::anim                 m_Skeleton;
         std::unordered_set<std::string> m_Weighted;          // R170: the bones the file's meshes are weighted to (by raw name)
+        std::unordered_set<std::string> m_Animated;          // R170: the bones the file's clips move (by raw name)
+        int                             m_nClips = 0;
         std::unordered_set<std::string> m_DropRig;           // R170: the unused rig bones left out (DropUnusedRig)
     };
 
