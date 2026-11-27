@@ -424,7 +424,7 @@ namespace xskeleton_compiler
                 for (int i = 0; i < n; ++i)
                     m_Details.m_AutoKinds.push_back(m_Weighted.empty() ? "Unknown"
                                                   : Deform[i] ? (m_nClips && !m_Animated.count(m_Skeleton.m_Bone[i].m_Name) ? "Virtual" : "Bone")     // (skinned: no clip moves it = Virtual; no clips: Bone)
-                                                  : Kids[i] ? "Rig" : "Unknown");
+                                                  : Kids[i] ? "Rig" : m_Descriptor.m_UnknownBones == xskeleton_desc::unknown_bones::AS_BONE ? "Bone" : "Unknown");
 
                 // DropRig: every bone that is Rig (the user's Kind, else the automatic one); never the root, a socket or a bone with an intent
                 m_DropRig.clear();
@@ -461,6 +461,19 @@ namespace xskeleton_compiler
                     for (int i = 0; i < n; ++i) Drop[i] = IsRig[i] && !Keep[i];
                     for (int i = 0; i < n; ++i) if (Drop[i]) m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name);
                     LogMessage(xresource_pipeline::msg_type::INFO, std::format("DropUnusedRig: {} rig bones left out of the runtime skeleton", m_DropRig.size()));
+                }
+                if (m_Descriptor.m_UnknownBones == xskeleton_desc::unknown_bones::DELETE)      // (Auto's leftovers deleted: not a socket, no user Kind)
+                {
+                    std::unordered_map<std::string, const xskeleton_desc::bone*> Ov; xskeleton_desc::merge::CollectOverrides(m_Descriptor.m_RootBone, Ov);
+                    int nDel = 0;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        if (m_Details.m_AutoKinds[std::size_t(i)] != "Unknown" || m_Skeleton.m_Bone[i].m_iParent < 0) continue;
+                        const auto It = Ov.find(m_Skeleton.m_Bone[i].m_Name); const auto* pOv = It == Ov.end() ? nullptr : It->second;
+                        if (pOv && (pOv->m_bExpose || pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)) continue;
+                        if (m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name).second) ++nDel;
+                    }
+                    LogMessage(xresource_pipeline::msg_type::INFO, std::format("UnknownBones Delete: {} bones of unknown kind left out", nDel));
                 }
             }
 

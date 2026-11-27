@@ -91,6 +91,14 @@ namespace xskeleton_desc
     // control). Auto: not known yet (worked out from the skins and animations when there are any; never from the bone's name). Whether it
     // is a socket (an attach point) is its own flag, Expose: any bone can be one.
     enum class bone_kind : std::uint8_t { AUTO, REGULAR, VIRTUAL, RIG };
+    // What Auto does with a bone it cannot classify (no weights, no children, no clip): Tomas 2026-11-27
+    enum class unknown_bones : std::uint8_t { KEEP_UNKNOWN, AS_BONE, DELETE };
+    static constexpr auto unknown_bones_v = std::array
+    { xproperty::settings::enum_item("Keep as Unknown", unknown_bones::KEEP_UNKNOWN)
+    , xproperty::settings::enum_item("Bone",            unknown_bones::AS_BONE)
+    , xproperty::settings::enum_item("Delete",          unknown_bones::DELETE)
+    };
+
     static constexpr auto bone_kind_v = std::array
     { xproperty::settings::enum_item("Auto",    bone_kind::AUTO)
     , xproperty::settings::enum_item("Bone",    bone_kind::REGULAR)
@@ -338,6 +346,7 @@ namespace xskeleton_desc
         bone                         m_RootBone      = {};    // A skeleton has exactly one root (matches the existing runtime convention: bone 0 is always the sole root) - reached through this field rather than through someone else's m_Bones, but otherwise an ordinary `bone`, same shape as any other.
         std::vector<mask_group>     m_MaskGroups    = {};
         bool                        m_bAutoKinds    = true;   // R170: a bone whose Kind is Auto takes the kind worked out from the skin weights; off: Unknown until set
+        unknown_bones               m_UnknownBones  = unknown_bones::KEEP_UNKNOWN;   // R170: Auto's leftovers - kept Unknown, taken as Bones, or deleted
         bool                        m_bDropUnusedRig = false; // R170: Rig bones are left out of the compiled skeleton (the root, sockets and bones with an intent stay). Off by default: on, an existing skeleton shrinks and its skins must be recompiled (they do not depend on it yet)
         bool                        m_bCompactTree  = false;  // the bone tree is too deep for xproperty's paths: RootBone is empty in the properties, the tree follows as the "BoneOverrides" table
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
@@ -447,6 +456,7 @@ namespace xskeleton_desc
         , obj_member<"PreTransform",    &descriptor::m_PreTransform >
         , obj_member<"PostTransform",   &descriptor::m_PostTransform, member_help<"Applied to the frozen pose (the rest of the root bone) before the PreTransform, and to the root bone of every frame of every clip of the animations that use this skeleton, in the same way. Use it when the frozen pose and the animations are rotated against the bind pose the skin is bound with (the model was rotated while it was animated). It does not move the bind pose or the skins: those follow the PreTransform only. It is baked in when they compile: no runtime cost.">>
         , obj_member<"AutoKinds",       &descriptor::m_bAutoKinds, member_help<"Bones whose Kind is Auto take the kind worked out from the file's skin weights (Bone, Rig). A Kind you set always wins. Off: Unknown until you set it"> >
+        , obj_member<"UnknownBones",    &descriptor::m_UnknownBones, member_enum_span<unknown_bones_v>, member_help<"What Auto does with a bone it cannot classify (no vertices, no children, no clip): keep it Unknown (you pick), take it as a Bone, or delete it. A socket (Expose) is never deleted"> >
         , obj_member<"DropUnusedRig",   &descriptor::m_bDropUnusedRig, member_help<"Rig bones (controls) are left out of the runtime skeleton: their children hang off the nearest kept bone (the animation follows the skeleton). The root, sockets and bones with an intent stay"> >
         , obj_member<"RootBone",        &descriptor::m_RootBone >
         , obj_member<"MaskGroups",      &descriptor::m_MaskGroups >
