@@ -418,6 +418,8 @@ namespace xskeleton_editor
                     m_hF = m_Parser.addOption("FrameApply", "Rotate (the range turns with the frame), Keep (the range stays) or Cancel", false, 1);
                     m_hG = m_Parser.addOption("Check", "1: start the guided check of the selected joint; Review: answer yes at its end", false, 1);
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
+                    m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
+                    m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
                     break;
                 case kind::set:
                     m_hBone = m_Parser.addOption("Bone",     "The bone (its compiled name)", true, 1);
@@ -445,7 +447,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -1006,6 +1008,25 @@ namespace xskeleton_editor
                 }
                 if (!FrA.empty()) { if (xstrtool::findI(FrA, "rot") == 0) Said = ApplyFrame(false, bSymV); else if (xstrtool::findI(FrA, "keep") == 0) Said = ApplyFrame(true, bSymV); else { m_bJFramePending = false; m_JFrameRoll = 0; } }
                 if (Chk == "1" && b >= 0) { m_JCheckT = 0; m_JCheckBone = b; }
+                {   // the console's drag (Pull) and the skin's alignment (SkinCheck): what the mouse does, measurable (Tomas 2026-11-28)
+                    std::string Pull, SkinC; GetArg(Cmd.m_Parser, Cmd.m_hPull, Pull); GetArg(Cmd.m_Parser, Cmd.m_hSkinCheck, SkinC);
+                    if (!Pull.empty())
+                    {
+                        float d[3] = {};
+                        if (b < 0 || std::sscanf(Pull.c_str(), "%f %f %f", &d[0], &d[1], &d[2]) != 3) Said = "Pull: select a joint and give \"dx dy dz\"";
+                        else if ((m_PullEff = FirstChild(b)) < 0 || m_PullEff >= int(m_FrozenView.size())) Said = "Pull: the selected joint has no child to pull (or the view has not drawn yet)";
+                        else
+                        {
+                            const float S = ViewScale();
+                            m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
+                            m_PullBase = m_bTestPose ? m_TestPose : m_JRest;
+                            m_PullPlane = m_PullTargetView = m_FrozenView[m_PullEff] + xmath::fvec3(d[0], d[1], d[2]) * S;
+                            SolvePull(S); m_bPullHeld = true;
+                            Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
+                        }
+                    }
+                    if (SkinC == "1") Said = SkinCheck();
+                }
                 if (xstrtool::findI(Chk, "rev") == 0 && m_JCheckT == -2 && m_JCheckBone >= 0) { Said = JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(m_JNames[m_JCheckBone]), bSymV ? " -Mirror 1" : "")); m_JCheckT = -1; }
                 if (!Asym.empty() && m_bJAsymPopup) Said = ResolveAsym(xstrtool::findI(Asym, "over") == 0 ? 0 : xstrtool::findI(Asym, "this") == 0 ? 1 : 2);
                 std::string Hs;
@@ -2533,6 +2554,27 @@ namespace xskeleton_editor
             const auto S = xmath::fmat4(xmath::fvec3(Scale, Scale, Scale), xmath::fquat::fromIdentity(), xmath::fvec3(0, 0, 0));
             for (auto& W : m_SkinWorlds) W = S * W;
             m_SkinUnder.RenderCam(*pSkin, *pSkinSkel, m_SkinWorlds, m_Scene.m_View, m_Scene.m_Center, m_Scene.m_Radius, Min, Avail, m_bOpen);
+        }
+
+        // Each PreviewSkin bone (as last drawn) against the skeleton bone of the same name as drawn: the skin must sit on the bones
+        std::string SkinCheck() noexcept
+        {
+            auto* pSkel = Skeleton(); auto* pSkinSkel = m_SkinSkelRef.empty() ? nullptr : xresource::g_Mgr.getResource(m_SkinSkelRef);
+            if (!pSkel || !pSkinSkel || m_SkinWorlds.empty()) return "SkinCheck: no PreviewSkin drawn yet";
+            std::unordered_map<std::uint32_t, int> Mine;
+            const auto Names = pSkel->getBoneNames();
+            for (int i = 0; i < int(Names.size()) && i < int(m_Scaled.size()); ++i) Mine[Names[std::size_t(i)].m_NameHash] = i;
+            const auto SkinNames = pSkinSkel->getBoneNames();
+            const float S = std::max(ViewScale(), 1e-6f);
+            int n = 0, Worst = -1; double Sum = 0, Max = 0;
+            for (int k = 0; k < int(SkinNames.size()) && k < int(m_SkinWorlds.size()); ++k)
+            {
+                const auto It = Mine.find(SkinNames[std::size_t(k)].m_NameHash); if (It == Mine.end()) continue;
+                const double D = (m_SkinWorlds[std::size_t(k)].ExtractPosition() - m_Scaled[std::size_t(It->second)].m_Position).Length() / S * 100.0;
+                ++n; Sum += D; if (D > Max) { Max = D; Worst = It->second; }
+            }
+            const auto Nm = [&](int i) { auto I = m_Names.find(Names[std::size_t(i)].m_NameHash); return I == m_Names.end() ? std::to_string(i) : I->second; };
+            return n ? std::format("SkinCheck: {} bones matched; worst {:.2f} cm ({}), mean {:.2f} cm", n, Max, Worst >= 0 ? Nm(Worst) : "-", Sum / n) : "SkinCheck: no bone of the skin matches a bone here by name";
         }
 
         // limits are measured from the rest (frozen) pose; leaving puts the view's pose back and drops the test (nothing of it was ever saved)
