@@ -1435,6 +1435,18 @@ namespace xskeleton_editor
             m_BoneTree.Follow(m_BoneRows, m_Selected, m_iHovered);      // a bone hovered or selected in the 3D view is brought into the tree's view
 
             std::string Pending;
+            {   // R170 option 3: every Unknown bone marked Delete in one undoable step (the other two: its Kind icon, or Description > AnimationAsset)
+                std::string Unknown; int nUnknown = 0;
+                for (int i = 0; i < int(m_Kinds.size()); ++i)
+                    if (m_Kinds[std::size_t(i)] == std::uint8_t(resolved_kind::UNKNOWN))
+                        if (auto It = m_RawNames.find(pSkeleton->getBoneNames()[std::size_t(i)].m_NameHash); It != m_RawNames.end()) { Unknown += (Unknown.empty() ? "" : "\n") + It->second; ++nUnknown; }
+                if (nUnknown)
+                {
+                    ImGui::TextDisabled("%d bone%s of unknown kind:", nUnknown, nUnknown == 1 ? "" : "s"); ImGui::SameLine();
+                    if (ImGui::SmallButton("Delete them")) Pending = std::format("SetBone -Bones {} -Delete true", xeditor::Quote(Unknown));
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Marks every bone of unknown kind for deletion (one undo step).\nOr set each one's Kind with its icon, or give the skeleton an AnimationAsset (Description) so its clips say which bones move.");
+                }
+            }
             if (ImGui::BeginTable("##Bones", iLayer >= 0 ? 6 : 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);

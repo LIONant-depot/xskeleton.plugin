@@ -60,6 +60,16 @@ namespace xskeleton_compiler
                         m_Weighted.insert(Geom.m_Bone[std::size_t(V.m_Weight[j].m_iBone)].m_Name);
             LogMessage(xresource_pipeline::msg_type::INFO, std::format("Skin weights: {} bones move vertices{}", m_Weighted.size(), m_Weighted.empty() ? " (no meshes or no weights in the file: Bone vs Rig unknown)" : ""));
 
+            if (!m_Descriptor.m_AnimationAsset.empty())          // (the descriptor's AnimationAsset: more clips to tell Bone from Virtual)
+            {
+                xraw3d::assimp_v3::importer            Imp2;
+                xraw3d::assimp_v3::importer::settings  S2;
+                xraw3d::assimp_v3::importer::anim_list More;
+                S2.m_bStaticGeometry = false; S2.m_pAnims = &More;
+                if (auto Err = Imp2.Import(std::format(L"{}/{}", m_ProjectPaths.m_Project, m_Descriptor.m_AnimationAsset), S2); Err)
+                    LogMessage(xresource_pipeline::msg_type::WARNING, "AnimationAsset could not be imported: its clips are not used for the bone kinds");
+                else Anims.insert(Anims.end(), std::make_move_iterator(More.begin()), std::make_move_iterator(More.end()));
+            }
             m_Animated.clear(); m_nClips = 0;
             for (const auto& A : Anims)
             {

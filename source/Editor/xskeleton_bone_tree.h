@@ -62,9 +62,10 @@ namespace xskeleton_editor
             if (R.m_iBone >= 0 && R.m_iBone == Hovered) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
             if (H.m_BeforeItem) H.m_BeforeItem(r);      // (the tree's indent reaches every column: a hook places its cell from the column's edges)
             ImGui::TableSetColumnIndex(m_TreeColumn);
-            ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + float(Depth) * ImGui::GetStyle().IndentSpacing);     // (the depth is drawn here, not by ImGui's indent: that one does not survive the table's column changes)
+            ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen;
             if (bSelected) Flags |= ImGuiTreeNodeFlags_Selected;
-            if (!bKids)    Flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            if (!bKids)    Flags |= ImGuiTreeNodeFlags_Leaf;
             if (R.m_TextColor) ImGui::PushStyleColor(ImGuiCol_Text, R.m_TextColor);
             if (m_iScrollTo >= 0 && r < int(m_OpenPath.size()) && m_OpenPath[r]) ImGui::SetNextItemOpen(true);
             const bool bHide = H.m_HideLabel && H.m_HideLabel(r);
@@ -76,8 +77,9 @@ namespace xskeleton_editor
             if (H.m_AfterItem) H.m_AfterItem(r, bOpen);
             if (bKids && bOpen)
             {
+                ImGui::PushID(R.m_Name.c_str());       // (no TreePush: the children's ids are kept apart by hand)
                 for (int c : m_Children[r]) Node(Rows, c, Selected, Hovered, H, Depth + 1);
-                ImGui::TreePop();
+                ImGui::PopID();
             }
         }
 

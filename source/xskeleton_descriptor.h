@@ -332,6 +332,7 @@ namespace xskeleton_desc
         }
 
         std::wstring                m_ImportAsset   = {};
+        std::wstring                m_AnimationAsset = {};    // R170: a file with clips on this skeleton (when the import has none): a skinned bone no clip moves is Virtual
         transform                    m_PreTransform  = {};    // Author-time scale/origin correction applied before compiling (imported skeletons are often at the wrong scale/pivot).
         transform                    m_PostTransform = {};    // The correction between the frozen pose / the animations and the bind data of the skins (the model was rotated while it was animated): applied to the frozen pose (the rest of the root) BEFORE the PreTransform, and to the root of every clip of the animations that use this skeleton, in the same way: both agree. Not to the bind data nor the skins.
         bone                         m_RootBone      = {};    // A skeleton has exactly one root (matches the existing runtime convention: bone 0 is always the sole root) - reached through this field rather than through someone else's m_Bones, but otherwise an ordinary `bone`, same shape as any other.
@@ -442,6 +443,7 @@ namespace xskeleton_desc
         XPROPERTY_VDEF
         ( "Skeleton", descriptor
         , obj_member<"ImportAsset",     &descriptor::m_ImportAsset, member_ui<std::wstring>::file_dialog<mesh_filter_v, true, 1> >
+        , obj_member<"AnimationAsset",  &descriptor::m_AnimationAsset, member_ui<std::wstring>::file_dialog<mesh_filter_v, true, 1>, member_help<"A file with clips on this skeleton (when the imported file has none): the bones its clips never move become Virtual, the others Bone (Kind Auto)"> >
         , obj_member<"PreTransform",    &descriptor::m_PreTransform >
         , obj_member<"PostTransform",   &descriptor::m_PostTransform, member_help<"Applied to the frozen pose (the rest of the root bone) before the PreTransform, and to the root bone of every frame of every clip of the animations that use this skeleton, in the same way. Use it when the frozen pose and the animations are rotated against the bind pose the skin is bound with (the model was rotated while it was animated). It does not move the bind pose or the skins: those follow the PreTransform only. It is baked in when they compile: no runtime cost.">>
         , obj_member<"AutoKinds",       &descriptor::m_bAutoKinds, member_help<"Bones whose Kind is Auto take the kind worked out from the file's skin weights (Bone, Rig). A Kind you set always wins. Off: Unknown until you set it"> >
