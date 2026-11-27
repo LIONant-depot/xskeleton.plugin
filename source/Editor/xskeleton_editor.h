@@ -61,8 +61,12 @@ namespace xskeleton_editor
         pose_mode           m_Pose              = pose_mode::BIND;      // as Unreal (its reference pose is the bind) and Blender show a rig: inside its mesh
         bool                m_bAlwaysShowNames  = false;
         bool                m_bNormalizeSize    = true;         // the view is scaled so the skeleton is about a meter: the grid, depth range and wedge sizes assume a human-sized subject
-        render_color_mode   m_ColorMode         = render_color_mode::NORMAL_RENDER;
+        render_color_mode   m_ColorMode         = render_color_mode::KIND_RENDER;      // R170: what each bone is, at a glance
         std::string         m_ActiveLayer;                      // the mask layer whose weights the hierarchy shows and Active Layer colouring visualises
+        bool                m_bHideRig          = false;        // R170: the bone kinds that can be taken out of the view
+        bool                m_bHideSocket       = false;
+        bool                m_bHideVirtual      = false;
+        std::string         m_KindCounts;                       // (shown: how many bones of each kind)
 
         XPROPERTY_DEF
         ( "SkeletonView", view_settings
@@ -71,6 +75,10 @@ namespace xskeleton_editor
         , obj_member<"ResizeSkeletonTo1m",  &view_settings::m_bNormalizeSize >
         , obj_member<"RenderColor",         &view_settings::m_ColorMode, member_enum_span<render_color_mode_v> >
         , obj_member<"ActiveLayer",         &view_settings::m_ActiveLayer, member_help<"The mask layer (by name) whose weights the hierarchy shows; empty shows none.">>
+        , obj_member<"BoneKinds",           &view_settings::m_KindCounts, member_flags<flags::SHOW_READONLY>, member_help<"How many bones of each kind (R170): set a bone's Kind in its descriptor entry when Auto gets it wrong">>
+        , obj_member<"HideRig",             &view_settings::m_bHideRig, member_help<"Rig bones (controls: no vertices, children) are not drawn">>
+        , obj_member<"HideSocket",          &view_settings::m_bHideSocket, member_help<"Socket bones (attach points: no vertices, at a chain's end) are not drawn">>
+        , obj_member<"HideVirtual",         &view_settings::m_bHideVirtual, member_help<"Virtual bones (no animation data) are not drawn">>
         )
     };
     XPROPERTY_REG(view_settings)
@@ -488,6 +496,38 @@ namespace xskeleton_editor
         std::unordered_map<std::uint32_t, std::string>          m_Names, m_RawNames;    // by CRC of the display name: the name, and the raw import name it came from
         std::vector<bone_world>                                 m_WorldFrozen, m_WorldBind, m_Scaled;
         std::vector<bool>                                       m_IsTwist;
+        std::vector<std::uint8_t>                               m_Kinds;        // per bone, resolved_kind (R170)
+
+        // R170: the user's Kind, else from the compiled skeleton: virtual/socket flags; with skin data (an inverse bind that is not identity
+        // = the mesh is skinned to it): skinned, or a bone with skinned bones under it (a forearm whose twist bones carry its weight) is body
+        // too; else Rig when it has children, Socket at a chain's end; no skin data at all: Unknown. Whether a skinned bone is animated
+        // (Regular) or not (Virtual) needs an animation. ponytail: animation data not read yet - skinned stays SKINNED until it is.
+        void ResolveKinds(const xskeleton::skeleton& Skeleton, const xskeleton_desc::descriptor* pDesc) noexcept
+        {
+            const auto Bones = Skeleton.getBones(); const int n = int(Bones.size());
+            std::vector<std::uint8_t> Skinned(n, 0), Below(n, 0), Children(n, 0);
+            bool bAny = false;
+            for (int i = 0; i < n; ++i) { Skinned[i] = !Bones[i].m_InvBindPose.isIdentity(); bAny |= Skinned[i] != 0; if (Bones[i].m_iParent >= 0) ++Children[Bones[i].m_iParent]; }
+            for (int i = n - 1; i > 0; --i) if (const int p = Bones[i].m_iParent; p >= 0) Below[p] |= Skinned[i] | Below[i];
+            m_Kinds.assign(n, std::uint8_t(resolved_kind::UNKNOWN));
+            int Count[int(resolved_kind::COUNT)] = {};
+            for (int i = 0; i < n; ++i)
+            {
+                using rk = resolved_kind; rk K = rk::UNKNOWN;
+                const xskeleton_desc::bone* pOv = nullptr;
+                if (pDesc) if (auto It = m_RawNames.find(Skeleton.getBoneNames()[i].m_NameHash); It != m_RawNames.end()) pOv = FindBoneOverride(pDesc->m_RootBone, It->second);
+                if (pOv && pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)
+                    K = pOv->m_Kind == xskeleton_desc::bone_kind::REGULAR ? rk::REGULAR : pOv->m_Kind == xskeleton_desc::bone_kind::VIRTUAL ? rk::VIRTUAL : pOv->m_Kind == xskeleton_desc::bone_kind::RIG ? rk::RIG : rk::SOCKET;
+                else if (Bones[i].m_Flags.m_bVirtual) K = rk::VIRTUAL;
+                else if (Bones[i].m_Flags.m_bSocket)  K = rk::SOCKET;
+                else if (!bAny)                       K = rk::UNKNOWN;
+                else if (Skinned[i] || Below[i])      K = rk::SKINNED;
+                else                                  K = Children[i] ? rk::RIG : rk::SOCKET;
+                m_Kinds[i] = std::uint8_t(K); ++Count[int(K)];
+            }
+            m_Settings.m_KindCounts = std::format("{} bones", n);
+            for (int k = 0; k < int(resolved_kind::COUNT); ++k) if (Count[k]) m_Settings.m_KindCounts += std::format(", {} {}", Count[k], g_KindNames[k]);
+        }
         xmath::fvec3                                            m_Center = xmath::fvec3(0, 0, 0);
         float                                                   m_Radius = 1.0f;
         bool                                                    m_bLastNormalize = true;
@@ -1480,6 +1520,9 @@ namespace xskeleton_editor
             else if (!m_BoneTree.m_bTreeHovered) m_iHovered = -1;
 
             auto Style = m_Scene.Style();
+            ResolveKinds(*pSkeleton, Desc());      // (each frame: a Kind just set shows without a compile)
+            Style.m_Kinds = m_Kinds;
+            Style.m_HideKinds = std::uint8_t((m_Settings.m_bHideRig ? 1u << int(resolved_kind::RIG) : 0u) | (m_Settings.m_bHideSocket ? 1u << int(resolved_kind::SOCKET) : 0u) | (m_Settings.m_bHideVirtual ? 1u << int(resolved_kind::VIRTUAL) : 0u));
             const int iLayer = m_Settings.m_ColorMode == render_color_mode::ACTIVE_LAYER_RENDER && !m_Settings.m_ActiveLayer.empty() ? pSkeleton->findMaskGroupIndex(xstrtool::CRC32(m_Settings.m_ActiveLayer)) : -1;
             BuildWedgeGeometry    (*pSkeleton, m_Scaled, m_IsTwist, Style, m_Selected, m_Scene.m_Radius, m_Settings.m_ColorMode, iLayer, m_iHovered, m_Outline);
             BuildWedgeFillGeometry(*pSkeleton, m_Scaled, m_IsTwist, Style, m_Selected, m_Scene.m_Radius, m_Settings.m_ColorMode, iLayer, m_iHovered, m_Fill);

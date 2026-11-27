@@ -87,6 +87,18 @@ namespace xskeleton_desc
     , xproperty::settings::enum_item("VIRTUAL", bone_type::VIRTUAL)
     };
 
+    // What a bone is (R170, Tomas 2026-11-27): Regular (skinned and animated), Virtual (procedural: no animation data), Rig (no vertices:
+    // a control), Socket (an attach point: no vertices, may be animated). Auto: worked out from the skins and animations when there are any.
+    // Never from the bone's name.
+    enum class bone_kind : std::uint8_t { AUTO, REGULAR, VIRTUAL, RIG, SOCKET };
+    static constexpr auto bone_kind_v = std::array
+    { xproperty::settings::enum_item("Auto",    bone_kind::AUTO)
+    , xproperty::settings::enum_item("Regular", bone_kind::REGULAR)
+    , xproperty::settings::enum_item("Virtual", bone_kind::VIRTUAL)
+    , xproperty::settings::enum_item("Rig",     bone_kind::RIG)
+    , xproperty::settings::enum_item("Socket",  bone_kind::SOCKET)
+    };
+
     // A sparse override entry for one imported bone, matched BY NAME against the raw import (see
     // xskeleton_compiler.cpp's CollectOverrides, which flattens this tree into a name->override map
     // before compiling - tree position doesn't affect matching). m_Bones (children) is still here
@@ -97,7 +109,8 @@ namespace xskeleton_desc
     {
         std::string             m_Name          = {};                    // Unique within this skeleton. Bones are matched by name across skin/animation/retargeting at author time - stays the RAW imported name so overrides keep matching across re-imports even after a rename (see m_Rename).
         std::string             m_Rename        = {};                    // If non-empty, this bone's compiled/output name instead of m_Name (mirrors xgeom_static's ungroup_mesh: original identity kept separate from the editable output name).
-        bone_type               m_Type          = bone_type::NORMAL;
+        bone_type               m_Type          = bone_type::NORMAL;    // (old: Kind says it now; still read)
+        bone_kind               m_Kind          = bone_kind::AUTO;
         bool                    m_bExpose       = false;                 // Show as a socket/attachment point in editors that consume this skeleton.
         bool                    m_bDeleteBone   = false;                 // Marks this (imported) bone for removal from the compiled skeleton.
         int                     m_LODLevel      = 0;                     // Highest LOD index at which this bone is still active; frozen at its rest pose beyond it. 0 = always active.
@@ -108,8 +121,9 @@ namespace xskeleton_desc
         ( "Bone", bone
         , obj_member<"Name",         &bone::m_Name, member_flags< flags::SHOW_READONLY> >
         , obj_member<"Rename",       &bone::m_Rename >
-        , obj_member<"Type",         &bone::m_Type, member_enum_span<bone_type_v> >
-        , obj_member<"Expose",       &bone::m_bExpose >
+        , obj_member<"Kind",         &bone::m_Kind, member_enum_span<bone_kind_v>, member_help<"What the bone is. Auto: from the skins (no vertices: Rig, or Socket at a chain's end) and the animations (no animation data: Virtual). Regular: skinned and animated. Virtual: driven by code, no animation data. Rig: a control, no vertices. Socket: an attach point (a prop in the hand)"> >
+        , obj_member<"Type",         &bone::m_Type, member_enum_span<bone_type_v>, member_flags<flags::DONT_SHOW> >
+        , obj_member<"Expose",       &bone::m_bExpose, member_flags<flags::DONT_SHOW> >
         , obj_member<"DeleteBone",   &bone::m_bDeleteBone >
         , obj_member<"LODLevel",     &bone::m_LODLevel >
         , obj_member<"Intent",       &bone::m_Intent, member_enum_span<bone_intent_v> >
