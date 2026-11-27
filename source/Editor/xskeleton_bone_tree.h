@@ -47,20 +47,26 @@ namespace xskeleton_editor
             m_Children.assign(Rows.size(), {});
             m_Roots.clear();
             for (int i = 0; i < int(Rows.size()); ++i) (Rows[i].m_iParent >= 0 ? m_Children[Rows[i].m_iParent] : m_Roots).push_back(i);
-            for (int r : m_Roots) Node(Rows, r, Selected, Hovered, H);
+            for (int r : m_Roots) Node(Rows, r, Selected, Hovered, H, 0);
         }
 
         bool m_bTreeHovered = false;    // the mouse is over a row (last Render)
         int  m_TreeColumn   = 0;        // the table column the tree is in (columns before it are the BeforeItem hook's)
 
     private:
-        void Node(const std::vector<row>& Rows, int r, const std::set<int>& Selected, int& Hovered, const hooks& H) noexcept
+        void Node(const std::vector<row>& Rows, int r, const std::set<int>& Selected, int& Hovered, const hooks& H, int Depth) noexcept
         {
             const auto& R = Rows[r];
             const bool bKids = !m_Children[r].empty(), bSelected = R.m_iBone >= 0 && Selected.count(R.m_iBone);
             ImGui::TableNextRow();
             if (R.m_iBone >= 0 && R.m_iBone == Hovered) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
-            if (H.m_BeforeItem) H.m_BeforeItem(r);
+            if (H.m_BeforeItem)      // (the tree's indent is the window's, every column's: the columns before the tree are drawn without it)
+            {
+                const float Ind = float(Depth) * ImGui::GetStyle().IndentSpacing;
+                if (Ind > 0) ImGui::Unindent(Ind);
+                H.m_BeforeItem(r);
+                if (Ind > 0) ImGui::Indent(Ind);
+            }
             ImGui::TableSetColumnIndex(m_TreeColumn);
             ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen;
             if (bSelected) Flags |= ImGuiTreeNodeFlags_Selected;
@@ -76,7 +82,7 @@ namespace xskeleton_editor
             if (H.m_AfterItem) H.m_AfterItem(r, bOpen);
             if (bKids && bOpen)
             {
-                for (int c : m_Children[r]) Node(Rows, c, Selected, Hovered, H);
+                for (int c : m_Children[r]) Node(Rows, c, Selected, Hovered, H, Depth + 1);
                 ImGui::TreePop();
             }
         }

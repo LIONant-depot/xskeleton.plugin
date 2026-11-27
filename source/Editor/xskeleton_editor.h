@@ -1274,7 +1274,7 @@ namespace xskeleton_editor
             case resolved_kind::REGULAR: DL.AddQuadFilled(ImVec2(C.x, C.y - r), ImVec2(C.x + r, C.y), ImVec2(C.x, C.y + r), ImVec2(C.x - r, C.y), KindColor(resolved_kind::REGULAR)); break;    // a solid diamond: a bone
             case resolved_kind::VIRTUAL: DL.AddCircle(C, r, KindColor(resolved_kind::VIRTUAL), 12, 2.0f); break;                                                                                // a hollow ring: nothing behind it but code
             case resolved_kind::RIG:     DL.AddRectFilled(ImVec2(C.x - r, C.y - r), ImVec2(C.x + r, C.y + r), KindColor(resolved_kind::RIG), 2.0f); break;                                    // a square: a control
-            default: { const ImVec2 Ts = ImGui::CalcTextSize("?"); DL.AddText(ImVec2(C.x - Ts.x * 0.5f, C.y - Ts.y * 0.5f), IM_COL32(170, 170, 170, 255), "?"); } break;
+            default: { const ImVec2 P[4] = { ImVec2(C.x, C.y - r), ImVec2(C.x + r, C.y), ImVec2(C.x, C.y + r), ImVec2(C.x - r, C.y) }; for (int e = 0; e < 4; ++e) { const ImVec2 A = P[e], B = P[(e + 1) & 3]; DL.AddLine(A, ImVec2((A.x * 2 + B.x) / 3, (A.y * 2 + B.y) / 3), IM_COL32(170, 170, 170, 255), 1.5f); DL.AddLine(ImVec2((A.x + B.x * 2) / 3, (A.y + B.y * 2) / 3), B, IM_COL32(170, 170, 170, 255), 1.5f); } } break;      // a dashed diamond: not known yet
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_KindHelp[K]);
             if (bClick) ImGui::OpenPopup("##kindmenu");
