@@ -1776,7 +1776,9 @@ namespace xskeleton_editor
                                       : (E.m_Faces & joint_face::SWING) ? "swing limit" : (E.m_Faces & joint_face::TWIST) ? "twist limit" : "limit";
                     S += std::format("{}{} at its {}", S.empty() ? "" : ", ", m_JNames[b], pFace);
                 }
-                return S.empty() ? "a joint limit" : S;
+                if (S.empty()) S = "a joint limit";
+                if (R.m_Reasons & ik_reason::REACH) S += "; also beyond reach of the chain";      // (both: a straight arm pulled along itself)
+                return S;
             }
             if (R.m_Reasons & ik_reason::REACH)  return "beyond reach of the chain";
             if (R.m_Reasons & ik_reason::LOCKED) return "the chain is 3 bones: the rest of the body is held";
