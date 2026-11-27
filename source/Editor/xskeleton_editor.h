@@ -26,6 +26,7 @@
 #include <tuple>
 
 #include <charconv>
+#include "plugins/xgeom_skin.plugin/source/Editor/xgeom_skin_editor_under.h"     // the skin under the bones (Test: a bad limit shows as a broken mesh, R174)
 #include <functional>
 #include <unordered_map>
 
@@ -66,6 +67,8 @@ namespace xskeleton_editor
         std::string         m_ActiveLayer;                      // the mask layer whose weights the hierarchy shows and Active Layer colouring visualises
         bool                m_bHideRig          = false;        // R170: the bone kinds that can be taken out of the view
         bool                m_bHideVirtual      = false;
+        xrsc::geom_skin     m_PreviewSkin       = {};           // editor only: a skin drawn under the bones, posed by the test pose (R174)
+        bool                m_bShowSkin         = true;
         std::string         m_KindCounts;                       // (shown: how many bones of each kind)
 
         XPROPERTY_DEF
@@ -77,6 +80,8 @@ namespace xskeleton_editor
         , obj_member<"ActiveLayer",         &view_settings::m_ActiveLayer, member_help<"The mask layer (by name) whose weights the hierarchy shows; empty shows none.">>
         , obj_member<"BoneKinds",           &view_settings::m_KindCounts, member_flags<flags::SHOW_READONLY>, member_help<"How many bones of each kind (R170): set a bone's Kind in its descriptor entry when Auto gets it wrong">>
         , obj_member<"HideRig",             &view_settings::m_bHideRig, member_help<"Rig bones (controls: no vertices, children) are not drawn">>
+        , obj_member<"PreviewSkin",         &view_settings::m_PreviewSkin, member_help<"A skin drawn under the bones and posed with them (Joints mode's test pose): a limit that breaks the mesh shows. Editor only">>
+        , obj_member<"ShowSkin",            &view_settings::m_bShowSkin, member_help<"Draw the PreviewSkin under the bones">>
         , obj_member<"HideVirtual",         &view_settings::m_bHideVirtual, member_help<"Virtual bones (no animation data) are not drawn">>
         )
     };
@@ -577,6 +582,15 @@ namespace xskeleton_editor
         std::vector<xmath::fquat>                               m_CurR;                     // model rotations of the pose shown (rest or sandbox)
         std::vector<xmath::fvec3>                               m_FrozenView;               // view positions before the sandbox pose
         bool                                                    m_bPulling = false, m_bPullHover = false;
+        bool                                                    m_bPullHeld = false, m_bPullResolve = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
+        xgeom_skin_editor::skin_under                           m_SkinUnder;
+        xrsc::geom_skin                                         m_SkinRef;      // (the PreviewSkin being drawn)
+        xrsc::skeleton                                          m_SkinSkelRef;
+        std::vector<xmath::fmat4>                               m_SkinRest, m_SrcWorlds, m_SkinWorlds;
+        std::vector<xmath::fvec3>                               m_RestP, m_CurP;    // (the test pose's model-space positions against the rest, for the skin)
+        std::vector<xmath::fquat>                               m_RestR;
+        std::vector<std::pair<int, std::string>>                m_AtLimit;      // (joint, which stop) after the last solve: the joints of the chain at a hard stop
+        pose_mode                                               m_PoseBeforeJoints = pose_mode::BIND; bool m_bPoseSaved = false;
         int                                                     m_PullBone = -1, m_PullEff = -1;
         xanimation::pose                                        m_PullBase;
         xmath::fvec3                                            m_PullPlane{}, m_PullTargetView{};
@@ -965,7 +979,7 @@ namespace xskeleton_editor
             if (Cmd.m_Kind == joint_cmd::kind::view)
             {
                 std::string On, Reset; GetArg(Cmd.m_Parser, Cmd.m_hA, On); GetArg(Cmd.m_Parser, Cmd.m_hB, Reset);
-                if (!On.empty()) { m_bJointsMode = On == "1" || On == "true"; if (m_bJointsMode) m_Settings.m_Pose = pose_mode::FROZEN; else { m_bTestPose = m_bPulling = false; m_PullNote.clear(); } }
+                if (!On.empty()) { m_bJointsMode = On == "1" || On == "true"; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
                 if (Reset == "1" || Reset == "true") { m_bTestPose = false; m_PullNote.clear(); }
                 const int b = SelectedJoint();
                 std::string Filter, Inc, Fr, FrA, Chk, Asym, Said;
@@ -1584,6 +1598,7 @@ namespace xskeleton_editor
             m_Scene.SetFill(m_Fill);
             m_Scene.RenderShadow(*pWindow);
 
+            RenderSkinUnder(*pSkeleton, Min, Avail, Scale);      // (before the bones: they draw over it)
             xgpu::tools::imgui::AddCustomRenderCallback([this](xgpu::cmd_buffer& CmdBuffer, const ImVec2&, const ImVec2&)
             {
                 if (m_bOpen) m_Scene.DrawBones(CmdBuffer);
@@ -1619,6 +1634,7 @@ namespace xskeleton_editor
             m_JointRes = xskeleton_joints::Resolve(*pDesc, m_JNames, m_JParents, m_JRest);
             m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
             if (m_bTestPose && m_TestPose.count() != m_JRest.count()) m_bTestPose = false;
+            if (m_bPullHeld && !m_bPulling) m_bPullResolve = true;       // (the limits changed: the held pull is solved again next frame)
             return true;
         }
 
@@ -1630,9 +1646,11 @@ namespace xskeleton_editor
             xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
             m_FrozenView.resize(m_Scaled.size());
             for (std::size_t i = 0; i < m_Scaled.size(); ++i) m_FrozenView[i] = m_Scaled[i].m_Position;
-            if (!m_bTestPose) { m_CurR = Rr; return; }
+            m_RestR = Rr; m_RestP = Pr;
+            if (!m_bTestPose) { m_CurR = Rr; m_CurP = Pr; return; }
             std::vector<xmath::fvec3> Pt;
             xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_TestPose, m_CurR, Pt);
+            m_CurP = Pt;
             for (std::size_t i = 0; i < m_Scaled.size(); ++i)
             {
                 const auto D = (m_CurR[i] * Rr[i].ConjugateCopy()).NormalizeCopy();
@@ -1670,6 +1688,32 @@ namespace xskeleton_editor
             else m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
             m_PullBase  = m_bTestPose ? m_TestPose : m_JRest;     // a pull solves from the pose it started on (the result does not depend on how often the mouse moved)
             m_PullPlane = m_PullTargetView = m_Scaled[m_PullEff].m_Position;
+        }
+
+        // The pull's request (the effector toward the held target) solved from the pose the pull started on; the same request again after
+        // a limit edit (Test -> Adjust -> Retest: the user never re-creates the drag). Lists the chain's joints at a hard stop.
+        void SolvePull(float Scale) noexcept
+        {
+            using namespace xanimation;
+            if (m_PullEff < 0 || m_PullBone < 0 || m_PullEff >= int(m_FrozenView.size())) return;
+            std::vector<xmath::fquat> Rr; std::vector<xmath::fvec3> Pr;
+            details::WorldRP(skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
+            ik_task T; T.m_Bone = m_PullEff; T.m_bPosition = true;
+            T.m_Position = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / std::max(Scale, 1e-6f));
+            std::vector<std::uint8_t> W(m_JNames.size(), 0);
+            for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a]) W[a] = 1;     // the bone and two above it; the root never
+            m_Ik.Solve(m_PullBase, W, { &T, 1 }, { &m_PullRep, 1 }, m_TestPose);
+            m_bTestPose = true;
+            m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short", m_PullRep.m_PosMiss * 100.0f);
+            m_AtLimit.clear();
+            for (int j = int(W.size()) - 1; j >= 0; --j)
+            {
+                if (!W[j] || j >= int(m_JointRes.m_Limits.size())) continue;
+                const auto E = Evaluate(m_JointRes.m_Limits[j], m_TestPose.m_Rotation[j], 2e-3f);
+                if (!E.m_Faces) continue;
+                m_AtLimit.push_back({ j, (E.m_Faces & joint_face::HINGE_HIGH) ? "hinge upper stop" : (E.m_Faces & joint_face::HINGE_LOW) ? "hinge lower stop"
+                                       : (E.m_Faces & joint_face::SWING) ? "swing at hard stop" : (E.m_Faces & joint_face::TWIST) ? "twist at hard stop" : "at a hard stop" });
+            }
         }
 
         // why a pull stopped short, in words
@@ -2437,19 +2481,11 @@ namespace xskeleton_editor
                     const auto N   = (m_PullPlane - Cam).NormalizeSafeCopy();
                     const float Den = Dir.Dot(N);
                     if (std::abs(Den) > 1e-6f) m_PullTargetView = Cam + Dir * ((m_PullPlane - Cam).Dot(N) / Den);
-                    // model space: the frozen view position of the effector plus the move, unscaled
-                    std::vector<xmath::fquat> Rr; std::vector<xmath::fvec3> Pr;
-                    details::WorldRP(skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
-                    ik_task T; T.m_Bone = m_PullEff; T.m_bPosition = true;
-                    T.m_Position = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / std::max(Scale, 1e-6f));
-                    std::vector<std::uint8_t> W(m_JNames.size(), 0);
-                    for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a]) W[a] = 1;     // the bone and two above it; the root never
-                    m_Ik.Solve(m_PullBase, W, { &T, 1 }, { &m_PullRep, 1 }, m_TestPose);
-                    m_bTestPose = true;
-                    m_PullNote = std::format("{} {}", m_PullRep.m_Status == ik_status::REACHED ? "reached" : std::format("missed by {:.1f} cm:", m_PullRep.m_PosMiss * 100.0f), m_PullRep.m_Status == ik_status::REACHED ? "" : PullReason(m_PullRep, W));
+                    SolvePull(Scale);       // (the model-space request, the solve, the note and the joints at a limit)
                 }
-                else { m_bPulling = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); }
+                else { m_bPulling = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_bPullHeld = true; }     // the request stays (the ghost, the gap): edit a limit and it solves again
             }
+            else if (m_bPullResolve && m_bPullHeld && m_bTestPose) { m_bPullResolve = false; SolvePull(Scale); }      // a limit changed: the same request again
             if (m_bTestPose && !m_PullNote.empty())
             {
                 ImVec2 G;
@@ -2469,13 +2505,50 @@ namespace xskeleton_editor
             return m_JointMsg;
         }
 
+        // The PreviewSkin under the bones: each bone's model-space change from rest (the test pose, or none) carried onto the skin's own
+        // skeleton by bone name (skin_under::PoseFrom), in the view's scale. ponytail: the skin is picked by hand (PreviewSkin); the skin a
+        // skeleton was generated by could be found and offered
+        void RenderSkinUnder(const xskeleton::skeleton& Skel, const ImVec2& Min, const ImVec2& Avail, float Scale) noexcept
+        {
+            if (m_Settings.m_PreviewSkin.m_Instance.m_Value != m_SkinRef.m_Instance.m_Value)
+            {
+                xresource::g_Mgr.ReleaseRef(m_SkinRef); xresource::g_Mgr.ReleaseRef(m_SkinSkelRef);
+                m_SkinRef = {}; m_SkinRef.m_Instance = m_Settings.m_PreviewSkin.m_Instance; m_SkinSkelRef = {};
+            }
+            if (!m_Settings.m_bShowSkin || m_SkinRef.empty() || !m_SkinUnder.Ready(m_pDevice)) return;
+            auto* pSkin = xresource::g_Mgr.getResource(m_SkinRef); if (!pSkin) return;
+            if (m_SkinSkelRef.empty()) { m_SkinSkelRef = {}; m_SkinSkelRef.m_Instance = pSkin->getSkeletonRef().m_Instance; }
+            auto* pSkinSkel = xresource::g_Mgr.getResource(m_SkinSkelRef); if (!pSkinSkel) return;
+            xgpu::tools::editors::ComputeRestBoneWorlds(Skel, m_SkinRest);
+            const std::size_t n = m_SkinRest.size();
+            if (m_RestP.size() != n || m_CurP.size() != n || m_RestR.size() != n || m_CurR.size() != n) return;
+            m_SrcWorlds.resize(n);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                const auto Q = (m_CurR[i] * m_RestR[i].ConjugateCopy()).NormalizeCopy();
+                const auto T = m_CurP[i] - Q * m_RestP[i];
+                m_SrcWorlds[i] = xmath::fmat4(xmath::fvec3(1, 1, 1), Q, T) * m_SkinRest[i];
+            }
+            m_SkinUnder.PoseFrom(Skel, m_SrcWorlds, *pSkinSkel, m_SkinWorlds);
+            const auto S = xmath::fmat4(xmath::fvec3(Scale, Scale, Scale), xmath::fquat::fromIdentity(), xmath::fvec3(0, 0, 0));
+            for (auto& W : m_SkinWorlds) W = S * W;
+            m_SkinUnder.RenderCam(*pSkin, *pSkinSkel, m_SkinWorlds, m_Scene.m_View, m_Scene.m_Center, m_Scene.m_Radius, Min, Avail, m_bOpen);
+        }
+
+        // limits are measured from the rest (frozen) pose; leaving puts the view's pose back and drops the test (nothing of it was ever saved)
+        void EnterJoints() noexcept { if (!m_bPoseSaved) { m_PoseBeforeJoints = m_Settings.m_Pose; m_bPoseSaved = true; } m_Settings.m_Pose = pose_mode::FROZEN; }
+        void LeaveJoints() noexcept
+        {
+            m_bTestPose = m_bPulling = m_bJInclude = m_bJFramePending = m_bPullHeld = m_bPullResolve = false; m_JCheckT = -1; m_PullNote.clear(); m_AtLimit.clear();
+            if (m_bPoseSaved) { m_Settings.m_Pose = m_PoseBeforeJoints; m_bPoseSaved = false; }
+        }
+
         void RenderJointsPanel() noexcept
         {
             using namespace xanimation;
             if (ImGui::Checkbox("Joints mode", &m_bJointsMode))
             {
-                if (m_bJointsMode) m_Settings.m_Pose = pose_mode::FROZEN;       // limits are measured from the rest (frozen) pose
-                else { m_bTestPose = m_bPulling = m_bJInclude = m_bJFramePending = false; m_JCheckT = -1; m_PullNote.clear(); }
+                if (m_bJointsMode) EnterJoints(); else LeaveJoints();
             }
             if (ImGui::IsItemHovered()) xeditor::hint::Text("Shows the selected joint's allowed range on the bone: drag its handles to change it, pull the orange handle to test it. The test pose is never saved.");
             auto* pDesc = Desc();
@@ -2571,9 +2644,21 @@ namespace xskeleton_editor
             }
             if (m_bTestPose)
             {
-                ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Preview pose - not saved");
+                ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Test pose - not saved");
+                if (!m_PullNote.empty())
+                {
+                    ImGui::TextColored(m_PullRep.m_Status == xanimation::ik_status::REACHED ? ImVec4(0.6f, 1, 0.6f, 1) : ImVec4(1, 0.65f, 0.55f, 1), "%s", m_PullNote.c_str());
+                    if (m_bPullHeld) { ImGui::SameLine(); ImGui::TextDisabled("(held: change a limit and it solves again)"); }
+                    for (const auto& [j, Face] : m_AtLimit)
+                    {
+                        ImGui::PushID(j);
+                        if (ImGui::Selectable(std::format("  {} - {}", m_JNames[std::size_t(j)], Face).c_str(), SelectedJoint() == j)) Select(j, false, false);
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("This joint is at its hard stop in the test pose. Click to select it and change its limit: the same pull solves again.");
+                        ImGui::PopID();
+                    }
+                }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Reset pose")) { m_bTestPose = false; m_PullNote.clear(); }
+                if (ImGui::SmallButton("Reset pose")) { m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (the pose only: limits are never touched by it)
             }
             ImGui::Separator();
 
