@@ -3,6 +3,7 @@
 #pragma once
 
 #include "plugins/xmaterial_instance.plugin/source/xmaterial_instance_xgpu_rsc_loader.h"
+#include "plugins/xgeom_skin.plugin/source/xgeom_skin_xgpu_rsc_loader.h"     // (xrsc::geom_skin: the editor-only PreviewSkin)
 #include "plugins/xskeleton.plugin/source/xskeleton_details.h"
 #include "plugins/xskeleton.plugin/source/xskeleton.h"
 #include <functional>
@@ -347,6 +348,7 @@ namespace xskeleton_desc
         std::vector<mask_group>     m_MaskGroups    = {};
         bool                        m_bAutoKinds    = true;   // R170: a bone whose Kind is Auto takes the kind worked out from the skin weights; off: Unknown until set
         unknown_bones               m_UnknownBones  = unknown_bones::KEEP_UNKNOWN;   // R170: Auto's leftovers - kept Unknown, taken as Bones, or deleted
+        xrsc::geom_skin             m_PreviewSkin   = {};     // editor only (the compiler never reads it): the skin the Skeleton editor draws under the bones
         bool                        m_bDropUnusedRig = false; // R170: Rig bones are left out of the compiled skeleton (the root, sockets and bones with an intent stay). Off by default: on, an existing skeleton shrinks and its skins must be recompiled (they do not depend on it yet)
         bool                        m_bCompactTree  = false;  // the bone tree is too deep for xproperty's paths: RootBone is empty in the properties, the tree follows as the "BoneOverrides" table
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
@@ -457,6 +459,7 @@ namespace xskeleton_desc
         , obj_member<"PostTransform",   &descriptor::m_PostTransform, member_help<"Applied to the frozen pose (the rest of the root bone) before the PreTransform, and to the root bone of every frame of every clip of the animations that use this skeleton, in the same way. Use it when the frozen pose and the animations are rotated against the bind pose the skin is bound with (the model was rotated while it was animated). It does not move the bind pose or the skins: those follow the PreTransform only. It is baked in when they compile: no runtime cost.">>
         , obj_member<"AutoKinds",       &descriptor::m_bAutoKinds, member_help<"Bones whose Kind is Auto take the kind worked out from the file's skin weights (Bone, Rig). A Kind you set always wins. Off: Unknown until you set it"> >
         , obj_member<"UnknownBones",    &descriptor::m_UnknownBones, member_enum_span<unknown_bones_v>, member_help<"What Auto does with a bone it cannot classify (no vertices, no children, no clip): keep it Unknown (you pick), take it as a Bone, or delete it. A socket (Expose) is never deleted"> >
+        , obj_member<"PreviewSkin",     &descriptor::m_PreviewSkin, member_help<"Editor only (not in the build): the skin drawn under the bones in the Skeleton editor (Joints mode's test shows it deforming), remembered with the skeleton"> >
         , obj_member<"DropUnusedRig",   &descriptor::m_bDropUnusedRig, member_help<"Rig bones (controls) are left out of the runtime skeleton: their children hang off the nearest kept bone (the animation follows the skeleton). The root, sockets and bones with an intent stay"> >
         , obj_member<"RootBone",        &descriptor::m_RootBone >
         , obj_member<"MaskGroups",      &descriptor::m_MaskGroups >
