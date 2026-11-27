@@ -62,7 +62,7 @@ namespace xskeleton_editor
             if (R.m_iBone >= 0 && R.m_iBone == Hovered) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
             if (H.m_BeforeItem) H.m_BeforeItem(r);      // (the tree's indent reaches every column: a hook places its cell from the column's edges)
             ImGui::TableSetColumnIndex(m_TreeColumn);
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + float(Depth) * ImGui::GetStyle().IndentSpacing);     // (the depth is drawn here, not by ImGui's indent: that one does not survive the table's column changes)
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + float(Depth) * ImGui::GetStyle().IndentSpacing * 0.5f);      // (half the style's indent: Tomas 2026-11-27, deep rigs)     // (the depth is drawn here, not by ImGui's indent: that one does not survive the table's column changes)
             ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen;
             if (bSelected) Flags |= ImGuiTreeNodeFlags_Selected;
             if (!bKids)    Flags |= ImGuiTreeNodeFlags_Leaf;
