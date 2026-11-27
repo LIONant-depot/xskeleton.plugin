@@ -1778,7 +1778,7 @@ namespace xskeleton_editor
             return k >= 0 && k < JH_COUNT ? N[k] : "?";
         }
 
-        struct joint_draw_ctx { xmath::fvec3 P0, C, Dir, Ref; xmath::fquat Ap = xmath::fquat::fromIdentity(); float Len = 0; };
+        struct joint_draw_ctx { xmath::fvec3 P0, C, Dir, Ref; xmath::fquat Ap = xmath::fquat::fromIdentity(); float Len = 0, Twist = 0; };
 
         joint_draw_ctx JointCtx(int b, const xanimation::joint_limit& L, const xmath::fquat& Local) const noexcept
         {
@@ -1792,7 +1792,7 @@ namespace xskeleton_editor
             float Sy = 0, Sz = 0, T = 0; bool Sing = false;
             if (L.m_Type == joint_type::BALL) details::SplitBall(JointRotation(L, Local), Sy, Sz, T, Sing);
             const auto Sw = K.Ap * details::ExpV(xmath::fvec3(0, Sy, Sz));
-            K.Dir = Sw * xmath::fvec3(1, 0, 0); K.Ref = Sw * xmath::fvec3(0, 1, 0); K.C = K.P0 + K.Dir * (K.Len * 0.6f);
+            K.Dir = Sw * xmath::fvec3(1, 0, 0); K.Ref = Sw * xmath::fvec3(0, 1, 0); K.C = K.P0 + K.Dir * (K.Len * 0.6f); K.Twist = T;
             return K;
         }
         static xmath::fvec3 ConePoint(const joint_draw_ctx& K, float Sy, float Sz) noexcept { return K.P0 + (K.Ap * (xanimation::details::MakeBall(Sy, Sz, 0) * xmath::fvec3(1, 0, 0))) * (K.Len * 0.9f); }
@@ -2305,6 +2305,53 @@ namespace xskeleton_editor
             }
         }
 
+        // The selected joint's relaxed pose and twist, each named on screen (Tomas 2026-11-28: "I do not see anything about the rest position...
+        // and the twist ... is not clearer"): Relaxed = a dashed ghost bone with a roll tick; Twist = a full ring around the bone, the allowed arc
+        // thick green, the rest dim red, the current twist a white tick with its degrees.
+        void DrawRelaxedAndTwist(ImDrawList* pDraw, const ImVec2& Min, const ImVec2& Size, const joint_draw_ctx& K, const xanimation::joint_limit& L) const noexcept
+        {
+            using namespace xanimation;
+            auto P = [&](const xmath::fvec3& V, ImVec2& O) { return ProjectView(V, Min, Size, O); };
+            constexpr float R2D = 57.29578f;
+            auto Text = [&](ImVec2 Pt, ImU32 Col, const std::string& S) { const ImVec2 Sz = ImGui::CalcTextSize(S.c_str()); pDraw->AddRectFilled(ImVec2(Pt.x - 3, Pt.y - 2), ImVec2(Pt.x + Sz.x + 3, Pt.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f); pDraw->AddText(Pt, Col, S.c_str()); };
+            // the relaxed pose: the bone where it returns to when nothing acts on it (L.m_Relaxed, the joint rotation J: world = Ap J X)
+            {
+                const auto Rd = (K.Ap * L.m_Relaxed) * xmath::fvec3(1, 0, 0), Ru = (K.Ap * L.m_Relaxed) * xmath::fvec3(0, 1, 0);
+                const ImU32 Cy = IM_COL32(90, 220, 255, 255);
+                ImVec2 a, e, t;
+                if (P(K.P0, a) && P(K.P0 + Rd * K.Len, e))
+                {
+                    for (int i = 0; i < 10; i += 2)       // dashed: a ghost, not a bone
+                        pDraw->AddLine(ImVec2(a.x + (e.x - a.x) * i / 10.0f, a.y + (e.y - a.y) * i / 10.0f), ImVec2(a.x + (e.x - a.x) * (i + 1) / 10.0f, a.y + (e.y - a.y) * (i + 1) / 10.0f), Cy, 2.0f);
+                    if (P(K.P0 + Rd * K.Len + Ru * (K.Len * 0.12f), t)) pDraw->AddLine(e, t, Cy, 2.0f);        // its roll
+                    pDraw->AddCircleFilled(e, 3.5f, Cy);
+                    Text(ImVec2(e.x + 6, e.y + 4), Cy, L.m_Tone > 0.001f ? std::format("Relaxed (returns with {:.0f}%)", L.m_Tone * 100.0f) : std::string("Relaxed (no return pull)"));
+                }
+            }
+            // the twist: a full ring; allowed arc thick green, forbidden dim red, the current twist a white tick
+            if (L.m_Type == joint_type::BALL)
+            {
+                const float R = 0.4f;       // (big enough to read on a short bone)
+                const bool  bLim = L.m_Twist == axis_motion::LIMITED && L.m_TwistHalf < 3.14f, bLock = L.m_Twist == axis_motion::LOCKED;
+                const float Lo = bLock ? L.m_TwistCentre : bLim ? L.m_TwistCentre - L.m_TwistHalf : -3.14159265f, Hi = bLock ? L.m_TwistCentre : bLim ? L.m_TwistCentre + L.m_TwistHalf : 3.14159265f;
+                ImVec2 A, B;
+                for (int k = 0; k < 64; ++k)
+                {
+                    const float a0 = -3.14159265f + 6.2831853f * k / 64, a1 = -3.14159265f + 6.2831853f * (k + 1) / 64, am = 0.5f * (a0 + a1);
+                    const bool bIn = am >= Lo && am <= Hi;
+                    if (P(TwistPoint(K, a0, R), A) && P(TwistPoint(K, a1, R), B)) pDraw->AddLine(A, B, bIn ? IM_COL32(120, 230, 140, 255) : IM_COL32(200, 70, 60, 150), bIn ? 3.5f : 1.5f);
+                }
+                ImVec2 C, T; const float Tw = K.Twist;
+                if (P(K.C, C) && P(TwistPoint(K, Tw, R * 1.35f), T))
+                {
+                    const bool bOk = Tw >= Lo - 1e-3f && Tw <= Hi + 1e-3f;
+                    pDraw->AddLine(C, T, bOk ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 80, 60, 255), 2.5f);
+                    Text(ImVec2(T.x + 6, T.y - 7), bOk ? IM_COL32(230, 230, 230, 255) : IM_COL32(255, 120, 100, 255)
+                       , bLock ? std::format("Twist now {:.0f} deg (locked)", Tw * R2D) : bLim ? std::format("Twist now {:.0f} deg (allowed {:.0f} to {:.0f})", Tw * R2D, Lo * R2D, Hi * R2D) : std::format("Twist now {:.0f} deg (free)", Tw * R2D));
+                }
+            }
+        }
+
         // a joint's state as a tag (not colour alone): R reviewed, * changed since review, ? frame to confirm, ! outside its limit
         std::string JointTag(int b, const xanimation::joint_eval& Eval) const
         {
@@ -2416,8 +2463,13 @@ namespace xskeleton_editor
             // where the bone points now
             {
                 const auto Now = (m_CurR[b] * L.m_Frame) * xmath::fvec3(1, 0, 0);
-                ImVec2 a, e; if (ProjectView(K.P0, Min, Size, a) && ProjectView(K.P0 + Now * K.Len, Min, Size, e)) pDraw->AddLine(a, e, Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 80, 60, 255), 2.5f);
+                ImVec2 a, e; if (ProjectView(K.P0, Min, Size, a) && ProjectView(K.P0 + Now * K.Len, Min, Size, e))
+                {
+                    pDraw->AddLine(a, e, Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 80, 60, 255), 2.5f);
+                    Text(ImVec2(e.x + 6, e.y - 7), Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 120, 100, 255), Eval.m_bInside ? "Bone now" : "Bone now - outside its limit");
+                }
             }
+            DrawRelaxedAndTwist(pDraw, Min, Size, K, L);      // (step 2 of the joint limit controls design: the relaxed pose seen, the twist readable)
 
             // the handles (not while pulling, checking or including)
             const bool bHandles = !m_bPulling && m_JCheckT < 0 && !m_bJInclude && !(m_bJFramePending && m_JFrameBone == b);
