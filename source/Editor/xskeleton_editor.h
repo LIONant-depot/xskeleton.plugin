@@ -6,6 +6,7 @@
 // and a translucent fill that casts a shadow on the ground); a click in the view, or in the bone hierarchy, selects bones. What the compiler does
 // with each bone (a new name, virtual, deleted, exposed as a socket, its LOD, its weight in each mask layer) is edited in the hierarchy or with
 // commands, all undoable. Hosts include this header and open editors through xeditor::open_resource_editors.
+#include "dependencies/imgui/imgui_internal.h"     // (ImGui::GetCurrentTable: the Kind cell places itself from its column's edges)
 #include "source/Tools/Editor/xeditor_descriptor_editor.h"
 #include "source/Tools/Editor/xeditor_camera_toolbar.h"
 #include "source/Tools/Editor/xeditor_transform_gizmo.h"
@@ -1264,9 +1265,11 @@ namespace xskeleton_editor
             const auto& R = m_BoneRows[Row];
             const int K = R.m_iBone >= 0 && R.m_iBone < int(m_Kinds.size()) ? m_Kinds[std::size_t(R.m_iBone)] : 0;
             const float  S   = ImGui::GetTextLineHeight();
-            const ImVec2 Min = ImGui::GetCursorScreenPos();
+            const auto&  Col = ImGui::GetCurrentTable()->Columns[0];          // (the column's own edges: the tree's indent reaches every column)
+            const ImVec2 Min(Col.WorkMinX, ImGui::GetCursorScreenPos().y);
+            ImGui::SetCursorScreenPos(Min);
             ImGui::PushID(R.m_Name.c_str());
-            const bool bClick = ImGui::InvisibleButton("##kind", ImVec2(ImGui::GetContentRegionAvail().x, S));
+            const bool bClick = ImGui::InvisibleButton("##kind", ImVec2(std::max(S, Col.WorkMaxX - Col.WorkMinX), S));
             auto& DL = *ImGui::GetWindowDrawList();
             const ImVec2 C(Min.x + ImGui::GetItemRectSize().x * 0.5f, Min.y + S * 0.5f); const float r = S * 0.36f;
             switch (resolved_kind(K))

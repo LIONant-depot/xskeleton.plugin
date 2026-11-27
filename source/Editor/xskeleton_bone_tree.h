@@ -60,13 +60,7 @@ namespace xskeleton_editor
             const bool bKids = !m_Children[r].empty(), bSelected = R.m_iBone >= 0 && Selected.count(R.m_iBone);
             ImGui::TableNextRow();
             if (R.m_iBone >= 0 && R.m_iBone == Hovered) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
-            if (H.m_BeforeItem)      // (the tree's indent is the window's, every column's: the columns before the tree are drawn without it)
-            {
-                const float Ind = float(Depth) * ImGui::GetStyle().IndentSpacing;
-                if (Ind > 0) ImGui::Unindent(Ind);
-                H.m_BeforeItem(r);
-                if (Ind > 0) ImGui::Indent(Ind);
-            }
+            if (H.m_BeforeItem) H.m_BeforeItem(r);      // (the tree's indent reaches every column: a hook places its cell from the column's edges)
             ImGui::TableSetColumnIndex(m_TreeColumn);
             ImGuiTreeNodeFlags Flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_DefaultOpen;
             if (bSelected) Flags |= ImGuiTreeNodeFlags_Selected;
