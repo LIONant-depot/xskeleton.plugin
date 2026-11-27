@@ -1321,7 +1321,7 @@ namespace xskeleton_editor
             case resolved_kind::RIG:     DL.AddRectFilled(ImVec2(C.x - r, C.y - r), ImVec2(C.x + r, C.y + r), KindColor(resolved_kind::RIG), 2.0f); break;                                    // a square: a control
             default: { const ImVec2 P[4] = { ImVec2(C.x, C.y - r), ImVec2(C.x + r, C.y), ImVec2(C.x, C.y + r), ImVec2(C.x - r, C.y) }; for (int e = 0; e < 4; ++e) { const ImVec2 A = P[e], B = P[(e + 1) & 3]; DL.AddLine(A, ImVec2((A.x * 2 + B.x) / 3, (A.y * 2 + B.y) / 3), IM_COL32(170, 170, 170, 255), 1.5f); DL.AddLine(ImVec2((A.x + B.x * 2) / 3, (A.y + B.y * 2) / 3), B, IM_COL32(170, 170, 170, 255), 1.5f); } } break;      // a dashed diamond: not known yet
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_KindHelp[K]);
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", g_KindHelp[K]);
             if (bClick) ImGui::OpenPopup("##kindmenu");
             if (ImGui::BeginPopup("##kindmenu"))
             {
@@ -1330,7 +1330,7 @@ namespace xskeleton_editor
                 for (auto& [V, pArg] : Items)
                 {
                     if (ImGui::MenuItem(g_KindNames[int(V)], nullptr, int(V) == K)) Pending = std::format("SetBone -Bones {} -Kind {}", Targets, pArg);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", g_KindHelp[int(V)]);
+                    if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", g_KindHelp[int(V)]);
                 }
                 ImGui::EndPopup();
             }
@@ -1359,7 +1359,7 @@ namespace xskeleton_editor
                     const ImVec2 Min(ImGui::GetItemRectMax().x - Size - 4.0f, ImGui::GetItemRectMin().y + (ImGui::GetItemRectSize().y - Size) * 0.5f);
                     xskeleton_editor::DrawIntentIcon(*ImGui::GetWindowDrawList(), Min, Size, Intent, bSuggested);
                     if (ImGui::IsMouseHoveringRect(Min, ImVec2(Min.x + Size, Min.y + Size)))
-                        ImGui::SetTooltip("%s%s", xskeleton::intent_help_v[static_cast<int>(Intent)], bSuggested ? "\n(suggested from the name - right click to accept or change)" : "");
+                        xeditor::hint::Text("%s%s", xskeleton::intent_help_v[static_cast<int>(Intent)], bSuggested ? "\n(suggested from the name - right click to accept or change)" : "");
                 }
             }
 
@@ -1403,7 +1403,7 @@ namespace xskeleton_editor
                     {
                         const auto Resolved = xskeleton_desc::ResolveIntent(Value, Raw);
                         if (ImGui::MenuItem(xskeleton::intent_names_v[static_cast<int>(Resolved)], nullptr, Cur == Value)) Pending = std::format("SetBone -Bones {} -Intent {}", Targets, pArg);
-                        if (ImGui::IsItemHovered() && Resolved != xskeleton::intent::NONE) ImGui::SetTooltip("%s", xskeleton::intent_help_v[static_cast<int>(Resolved)]);
+                        if (ImGui::IsItemHovered() && Resolved != xskeleton::intent::NONE) xeditor::hint::Text("%s", xskeleton::intent_help_v[static_cast<int>(Resolved)]);
                     }
                     ImGui::EndMenu();
                 }
@@ -2807,7 +2807,7 @@ namespace xskeleton_editor
                     {
                         ImGui::PushID(j);
                         if (ImGui::Selectable(std::format("  {} - {}", m_JNames[std::size_t(j)], Face).c_str(), SelectedJoint() == j)) Select(j, false, false);
-                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("This joint is at its hard stop in the test pose. Click to select it and change its limit: the same pull solves again.");
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("This joint is at its hard stop in the test pose. Click to select it and change its limit: the same pull solves again.");
                         ImGui::PopID();
                     }
                 }
@@ -2823,7 +2823,7 @@ namespace xskeleton_editor
             std::vector<std::string_view> Views(m_JNames.begin(), m_JNames.end());
             const int Other = FindMirrorBone(Views, b);
             ImGui::Text("%s", Name.c_str());
-            if (Other >= 0 && Other != b) { ImGui::SameLine(); ImGui::TextDisabled("<-> %s", m_JNames[Other].c_str()); ImGui::SameLine(); ImGui::Checkbox("Symmetry", &m_bJointSymmetry); if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: every limit edit here is mirrored onto %s too", m_JNames[Other].c_str()); if (m_bJointSymmetry) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.6f, 0.85f, 1, 1), "edits both sides"); } }
+            if (Other >= 0 && Other != b) { ImGui::SameLine(); ImGui::TextDisabled("<-> %s", m_JNames[Other].c_str()); ImGui::SameLine(); ImGui::Checkbox("Symmetry", &m_bJointSymmetry); if (ImGui::IsItemHovered()) xeditor::hint::Text("On: every limit edit here is mirrored onto %s too", m_JNames[Other].c_str()); if (m_bJointSymmetry) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.6f, 0.85f, 1, 1), "edits both sides"); } }
             const bool bSym = m_bJointSymmetry && Other >= 0 && Other != b;
             const std::string Mir = bSym ? " -Mirror 1" : "";
             const xskeleton_desc::joint_override* pO = pDesc->findJointOverride(Name);
