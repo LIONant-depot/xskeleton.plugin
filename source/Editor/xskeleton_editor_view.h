@@ -209,6 +209,7 @@ namespace xskeleton_editor
         std::span<const std::uint8_t> m_Kinds{};        // per bone, resolved_kind (empty: not known)
         std::uint8_t    m_HideKinds         = 0;        // bit per resolved_kind: those bones are not drawn
         bool Hidden(int iBone) const noexcept { return iBone >= 0 && iBone < int(m_Kinds.size()) && (m_HideKinds >> m_Kinds[std::size_t(iBone)]) & 1; }
+        bool IsRig(int iBone) const noexcept { return iBone >= 0 && iBone < int(m_Kinds.size()) && m_Kinds[std::size_t(iBone)] == 3; }     // (resolved_kind::RIG)
         float           m_VirtualLineBoost  = 1.6f; // virtual bones are outline-only (no fill to lean on, see bFilled) and dashed on top of that - at rest, DepthTint's background blend plus the thin/gappy line reads as a dim, muddied color (easy to mistake for a totally different hue next to a nearby solid-filled bone) even though the same color looks fully correct the instant hover's boost brightens it. Compensates that gap permanently instead of relying on hover to reveal the true color.
     };
 
@@ -487,6 +488,14 @@ namespace xskeleton_editor
             const xmath::fvec3& A = World[iParent].m_Position;
             const xmath::fvec3& B = World[i].m_Position;
 
+            if (Style.IsRig(iParent))           // a rig bone's child hangs off a control, not a limb: a thin dashed line (Tomas 2026-11-27: ARP parents every deform bone to c_traj)
+            {
+                if (Style.Hidden(iParent)) continue;
+                const bool bSel = SelectedBones.count(iParent) != 0, bHov = iParent == HoveredBone;
+                EmitEdge(Verts, A, B, !bSel, Style, bSel, bHov, ResolveBoneColor(Skeleton, iParent, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds));
+                continue;
+            }
+
             wedge_shape Shape;
             if (!ComputeWedgeShape(A, B, World[i].m_Right, World[i].m_Up, Shape, JointMarkerRadius(OverallRadius) * 2.0f)) continue;
 
@@ -656,7 +665,7 @@ namespace xskeleton_editor
             }
 
             if (Bones[i].m_Flags.m_bVirtual) continue; // matches wedges: virtual bones stay outline-only
-            if (Style.Hidden(i)) continue;
+            if (Style.Hidden(i) || Style.IsRig(From[i])) continue;      // (matches wedges: hidden, or a line off a rig bone)
             if (From[i] < 0) continue;                  // matches wedges: no joint above it
             if (i < int(IsTwistBone.size()) && IsTwistBone[i]) continue;
 
