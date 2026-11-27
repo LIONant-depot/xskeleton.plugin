@@ -1774,15 +1774,15 @@ namespace xskeleton_editor
         // J3: the limit's own handles (drag the cone's edges and centre, the twist and hinge arcs' ends), Include this pose, the joint
         // frame, the guided check, display filters. Every edit is one JointSet (one undo step, console parity); Esc cancels a drag.
         //----------------------------------------------------------------------------------------
-        enum jh : int { JH_RY_P, JH_RY_N, JH_RZ_P, JH_RZ_N, JH_CENTRE, JH_TW_LO, JH_TW_HI, JH_H_MIN, JH_H_MAX, JH_COUNT };
+        enum jh : int { JH_RY_P, JH_RY_N, JH_RZ_P, JH_RZ_N, JH_CENTRE, JH_TW_LO, JH_TW_HI, JH_H_MIN, JH_H_MAX, JH_RELAX, JH_COUNT };
         static const char* JHName(int k) noexcept
         {
-            static constexpr const char* N[] = { "swing y radius", "swing y radius", "swing z radius", "swing z radius", "swing centre", "twist low end", "twist high end", "hinge min", "hinge max" };
+            static constexpr const char* N[] = { "swing y radius", "swing y radius", "swing z radius", "swing z radius", "swing centre", "twist low end", "twist high end", "hinge min", "hinge max", "relaxed pose" };
             return k >= 0 && k < JH_COUNT ? N[k] : "?";
         }
         static const char* JHTag(int k) noexcept
         {
-            static constexpr const char* N[] = { "RY+", "RY-", "RZ+", "RZ-", "C", "TW-", "TW+", "H-", "H+" };
+            static constexpr const char* N[] = { "RY+", "RY-", "RZ+", "RZ-", "C", "TW-", "TW+", "H-", "H+", "RX" };
             return k >= 0 && k < JH_COUNT ? N[k] : "?";
         }
 
@@ -1812,6 +1812,7 @@ namespace xskeleton_editor
             using namespace xanimation;
             if (L.m_Type == joint_type::HINGE) return k == JH_H_MIN || k == JH_H_MAX;
             if (L.m_Type != joint_type::BALL) return false;
+            if (k == JH_RELAX) return true;      // (the relaxed arrow's head: drag it around the joint)
             if (k == JH_RY_P || k == JH_RY_N) return L.m_SwingY == axis_motion::LIMITED;
             if (k == JH_RZ_P || k == JH_RZ_N) return L.m_SwingZ == axis_motion::LIMITED;
             if (k == JH_CENTRE) return L.m_SwingY != axis_motion::FREE || L.m_SwingZ != axis_motion::FREE;
@@ -1830,6 +1831,7 @@ namespace xskeleton_editor
             case JH_TW_LO:  return TwistPoint(K, L.m_TwistCentre - L.m_TwistHalf, 0.39f);      // (on the twist disk, between its inner and outer edge)
             case JH_TW_HI:  return TwistPoint(K, L.m_TwistCentre + L.m_TwistHalf, 0.39f);
             case JH_H_MIN:  return HingePoint(K, L.m_HingeMin);
+            case JH_RELAX:  return K.P0 + ((K.Ap * L.m_Relaxed) * xmath::fvec3(1, 0, 0)) * (K.Len * 1.15f);      // the relaxed arrow's tip
             default:        return HingePoint(K, L.m_HingeMax);
             }
         }
@@ -1844,6 +1846,7 @@ namespace xskeleton_editor
             case JH_TW_LO:  p[0] = L.m_TwistCentre - L.m_TwistHalf; return 1;
             case JH_TW_HI:  p[0] = L.m_TwistCentre + L.m_TwistHalf; return 1;
             case JH_H_MIN:  p[0] = L.m_HingeMin; return 1;
+            case JH_RELAX:  { float T; bool bS; xanimation::details::SplitBall(L.m_Relaxed, p[0], p[1], T, bS); return 2; }     // (its swing; the relaxed twist stays)
             default:        p[0] = L.m_HingeMax; return 1;
             }
         }
@@ -1867,6 +1870,7 @@ namespace xskeleton_editor
                 break;
             }
             case JH_H_MIN: L.m_HingeMin = std::clamp(p[0], -Pi, L0.m_HingeMax); break;
+            case JH_RELAX: { float Sy, Sz, T; bool bS; xanimation::details::SplitBall(L0.m_Relaxed, Sy, Sz, T, bS); L.m_Relaxed = xanimation::details::MakeBall(std::clamp(p[0], -Pi * 0.95f, Pi * 0.95f), std::clamp(p[1], -Pi * 0.95f, Pi * 0.95f), T); break; }
             default:       L.m_HingeMax = std::clamp(p[0], L0.m_HingeMin, Pi); break;
             }
             return L;
@@ -1938,8 +1942,9 @@ namespace xskeleton_editor
             if (L.m_Type == joint_type::BALL)
             {
                 static constexpr const char* Ax[] = { "Free", "Limited", "Locked" };
-                return std::format("-Geometry Ball -Swing \"{} {} {} {}\" -Twist \"{} {}\" -Axes \"{} {} {}\"", L.m_SwingCy * D, L.m_SwingCz * D, L.m_SwingRy * D, L.m_SwingRz * D
-                                  , L.m_TwistCentre * D, L.m_TwistHalf * D, Ax[int(L.m_SwingY)], Ax[int(L.m_SwingZ)], Ax[int(L.m_Twist)]);
+                const auto Rx = xskeleton_joints::RelaxedAngles(L.m_Type, L.m_Relaxed);
+                return std::format("-Geometry Ball -Swing \"{} {} {} {}\" -Twist \"{} {}\" -Axes \"{} {} {}\" -Relaxed \"{} {} {}\"", L.m_SwingCy * D, L.m_SwingCz * D, L.m_SwingRy * D, L.m_SwingRz * D
+                                  , L.m_TwistCentre * D, L.m_TwistHalf * D, Ax[int(L.m_SwingY)], Ax[int(L.m_SwingZ)], Ax[int(L.m_Twist)], Rx.m_X, Rx.m_Y, Rx.m_Z);
             }
             return L.m_Type == joint_type::FIXED ? "-Geometry Fixed" : "-Geometry Free";
         }
@@ -2563,6 +2568,12 @@ namespace xskeleton_editor
 
             // the test pull: the handle at the end of the selected bone (its first child); a held pull keeps its handle where it is (the hand), so
             // selecting the joint at its stop to fix it does not move the handle away (Tomas 2026-11-28)
+            if (m_bPullHeld && !m_bPulling)      // a joint outside the held pull's chain selected: the pull is let go (its handle was left on the other arm)
+            {
+                bool bIn = b == m_PullEff;
+                for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && !bIn; ++k, a = m_JParents[a]) bIn = a == b;
+                if (!bIn) { m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
+            }
             const int c = (m_bPullHeld && m_PullEff >= 0) ? m_PullEff : FirstChild(b);
             m_PullEff = c;
             if (c < 0 || m_JCheckT >= 0) return;
@@ -2571,6 +2582,9 @@ namespace xskeleton_editor
             m_bPullHover = !m_bPulling && m_JHandleHover < 0 && m_JDrag < 0 && handles::Near(Mouse, Hs);
             m_HandleScreen = Hs;
             handles::Draw(*pDraw, Hs, handles::kind::pull, m_bPullHover, m_bPulling);       // the same handle as the animation editor's Pose tool
+            pDraw->AddCircle(Hs, 15.0f, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Hs, 15.0f, IM_COL32(255, 150, 40, 255), 0, 3.0f);      // (a ring around it: easy to find - Tomas 2026-11-28)
+            for (int q = 0; q < 4; ++q) { const float a = q * 1.5707963f; const ImVec2 D(std::cos(a), std::sin(a)); pDraw->AddLine(ImVec2(Hs.x + D.x * 18, Hs.y + D.y * 18), ImVec2(Hs.x + D.x * 25, Hs.y + D.y * 25), IM_COL32(255, 150, 40, 255), 3.0f); }
+            { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 27, Hs.y - 7), IM_COL32(255, 170, 60, 255), pT); }
 
             if (m_bPulling)
             {
