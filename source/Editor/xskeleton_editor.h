@@ -982,7 +982,7 @@ namespace xskeleton_editor
             {
                 std::string On, Reset; GetArg(Cmd.m_Parser, Cmd.m_hA, On); GetArg(Cmd.m_Parser, Cmd.m_hB, Reset);
                 if (!On.empty()) { m_bJointsMode = On == "1" || On == "true"; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
-                if (Reset == "1" || Reset == "true") { m_bTestPose = false; m_PullNote.clear(); }
+                if (Reset == "1" || Reset == "true") { m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
                 const int b = SelectedJoint();
                 std::string Filter, Inc, Fr, FrA, Chk, Asym, Said;
                 GetArg(Cmd.m_Parser, Cmd.m_hC, Filter); GetArg(Cmd.m_Parser, Cmd.m_hD, Inc); GetArg(Cmd.m_Parser, Cmd.m_hE, Fr); GetArg(Cmd.m_Parser, Cmd.m_hF, FrA); GetArg(Cmd.m_Parser, Cmd.m_hG, Chk); GetArg(Cmd.m_Parser, Cmd.m_hMirror, Asym);
@@ -1696,7 +1696,7 @@ namespace xskeleton_editor
             const int b = SelectedJoint();
             if (b < 0 || m_PullEff < 0) return;
             m_bPulling  = true;
-            m_PullBone  = b;
+            if (!m_bPullHeld) m_PullBone = b;      // (a held pull keeps its chain: the joint selected now is the one being fixed, not the one pulled)
             // Include this pose: only that joint's limit is lifted, every other joint keeps its own
             if (m_bJInclude && m_JIncludeBone >= 0 && m_JIncludeBone < int(m_JointRes.m_Limits.size()))
             {
@@ -2482,8 +2482,9 @@ namespace xskeleton_editor
                 }
             }
 
-            // the test pull: the handle at the end of the selected bone (its first child)
-            const int c = FirstChild(b);
+            // the test pull: the handle at the end of the selected bone (its first child); a held pull keeps its handle where it is (the hand), so
+            // selecting the joint at its stop to fix it does not move the handle away (Tomas 2026-11-28)
+            const int c = (m_bPullHeld && m_PullEff >= 0) ? m_PullEff : FirstChild(b);
             m_PullEff = c;
             if (c < 0 || m_JCheckT >= 0) return;
             ImVec2 Hs;
@@ -2711,7 +2712,7 @@ namespace xskeleton_editor
             std::vector<std::string_view> Views(m_JNames.begin(), m_JNames.end());
             const int Other = FindMirrorBone(Views, b);
             ImGui::Text("%s", Name.c_str());
-            if (Other >= 0 && Other != b) { ImGui::SameLine(); ImGui::TextDisabled("<-> %s", m_JNames[Other].c_str()); ImGui::SameLine(); ImGui::Checkbox("Symmetry", &m_bJointSymmetry); }
+            if (Other >= 0 && Other != b) { ImGui::SameLine(); ImGui::TextDisabled("<-> %s", m_JNames[Other].c_str()); ImGui::SameLine(); ImGui::Checkbox("Symmetry", &m_bJointSymmetry); if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: every limit edit here is mirrored onto %s too", m_JNames[Other].c_str()); if (m_bJointSymmetry) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.6f, 0.85f, 1, 1), "edits both sides"); } }
             const bool bSym = m_bJointSymmetry && Other >= 0 && Other != b;
             const std::string Mir = bSym ? " -Mirror 1" : "";
             const xskeleton_desc::joint_override* pO = pDesc->findJointOverride(Name);
