@@ -1697,7 +1697,21 @@ namespace xskeleton_editor
             return true;
         }
 
-        int FirstChild(int b) const noexcept { for (int c = b + 1; c < int(m_JParents.size()); ++c) if (m_JParents[c] == b) return c; return -1; }
+        // the bone's chain child: the child with the most bones under it (a helper at the joint, such as Lilly's Ab_L_Forearm_Sub, is not
+        // the limb - the pull grabbed it and moved the elbow, not the hand: Tomas 2026-11-28 "it was stuck")
+        int FirstChild(int b) const noexcept
+        {
+            const int N = int(m_JParents.size());
+            int Best = -1, BestN = -1;
+            for (int c = b + 1; c < N; ++c)
+            {
+                if (m_JParents[c] != b) continue;
+                int n = 0;
+                for (int j = c + 1; j < N; ++j) for (int a = m_JParents[j]; a > b; a = m_JParents[a]) if (a == c) { ++n; break; }
+                if (n > BestN) { Best = c; BestN = n; }
+            }
+            return Best;
+        }
 
         void StartPull() noexcept
         {
@@ -1733,7 +1747,7 @@ namespace xskeleton_editor
             for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a]) W[a] = 1;     // the bone and two above it; the root never
             m_Ik.Solve(m_PullBase, W, { &T, 1 }, { &m_PullRep, 1 }, m_TestPose);
             m_bTestPose = true;
-            m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short", m_PullRep.m_PosMiss * 100.0f);
+            m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
             m_AtLimit.clear();
             for (int j = int(W.size()) - 1; j >= 0; --j)
             {
