@@ -60,6 +60,7 @@ namespace xskeleton_editor
 
     struct view_settings
     {
+        bool                m_bTestJoints       = false;        // one click to test the joints (= Joints mode), always in view (UX #18)
         pose_mode           m_Pose              = pose_mode::BIND;      // as Unreal (its reference pose is the bind) and Blender show a rig: inside its mesh
         bool                m_bAlwaysShowNames  = false;
         bool                m_bNormalizeSize    = true;         // the view is scaled so the skeleton is about a meter: the grid, depth range and wedge sizes assume a human-sized subject
@@ -73,6 +74,7 @@ namespace xskeleton_editor
 
         XPROPERTY_DEF
         ( "SkeletonView", view_settings
+        , obj_member<"TestJoints",          &view_settings::m_bTestJoints, member_help<"Test the joints: click a bone, drag the orange handle - the skin follows and the joints stop at their limits. Off: the pose goes back (limits stay as edited)">>
         , obj_member<"Pose",                &view_settings::m_Pose, member_enum_span<pose_mode_v> >
         , obj_member<"AlwaysShowNames",     &view_settings::m_bAlwaysShowNames >
         , obj_member<"ResizeSkeletonTo1m",  &view_settings::m_bNormalizeSize >
@@ -584,7 +586,7 @@ namespace xskeleton_editor
         std::vector<xmath::fquat>                               m_CurR;                     // model rotations of the pose shown (rest or sandbox)
         std::vector<xmath::fvec3>                               m_FrozenView;               // view positions before the sandbox pose
         bool                                                    m_bPulling = false, m_bPullHover = false;
-        bool                                                    m_bPullHeld = false, m_bPullResolve = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
+        bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
         xgeom_skin_editor::skin_under                           m_SkinUnder;
         xrsc::geom_skin                                         m_SkinRef;      // (the PreviewSkin being drawn)
         xrsc::skeleton                                          m_SkinSkelRef;
@@ -1593,6 +1595,12 @@ namespace xskeleton_editor
             }
             else if (!m_BoneTree.m_bTreeHovered) m_iHovered = -1;
 
+            if (m_Settings.m_bTestJoints != m_bJointsMode)      // (the TestJoints tick and Joints mode are one switch: whichever changed wins)
+            {
+                if (m_Settings.m_bTestJoints != m_bTestJointsSeen) { m_bJointsMode = m_Settings.m_bTestJoints; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
+                else m_Settings.m_bTestJoints = m_bJointsMode;
+            }
+            m_bTestJointsSeen = m_Settings.m_bTestJoints;
             auto Style = m_Scene.Style();
             ResolveKinds(*pSkeleton, Desc());      // (each frame: a Kind just set shows without a compile)
             Style.m_Kinds = m_Kinds;
@@ -2381,7 +2389,7 @@ namespace xskeleton_editor
             };
             const auto Status = std::format("Joints - limits {} - {}", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
                                            , m_bJInclude ? "INCLUDE THIS POSE: pull the chain; only this joint's limit is lifted (Include / Cancel in the panel)"
-                                           : m_bTestPose ? "preview pose, not saved (Reset pose in the Joints panel)" : "drag a handle to edit, the orange one to test");
+                                           : m_bTestPose ? "preview pose, not saved (Reset pose in the Joints panel)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
             Text(ImVec2(Min.x + 8, Min.y + 8), IM_COL32(255, 230, 150, 255), Status);
             if (m_JCheckT != -1 && !m_JCheckLabel.empty()) Text(ImVec2(Min.x + 8, Min.y + 30), IM_COL32(170, 230, 255, 255), m_JCheckLabel);
 
