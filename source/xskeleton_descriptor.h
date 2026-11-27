@@ -337,6 +337,7 @@ namespace xskeleton_desc
         bone                         m_RootBone      = {};    // A skeleton has exactly one root (matches the existing runtime convention: bone 0 is always the sole root) - reached through this field rather than through someone else's m_Bones, but otherwise an ordinary `bone`, same shape as any other.
         std::vector<mask_group>     m_MaskGroups    = {};
         bool                        m_bAutoKinds    = true;   // R170: a bone whose Kind is Auto takes the kind worked out from the skin weights; off: Unknown until set
+        bool                        m_bDropUnusedRig = true;  // R170: Rig bones are left out of the compiled skeleton (the root, sockets and bones with an intent stay)
         bool                        m_bCompactTree  = false;  // the bone tree is too deep for xproperty's paths: RootBone is empty in the properties, the tree follows as the "BoneOverrides" table
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
@@ -444,6 +445,7 @@ namespace xskeleton_desc
         , obj_member<"PreTransform",    &descriptor::m_PreTransform >
         , obj_member<"PostTransform",   &descriptor::m_PostTransform, member_help<"Applied to the frozen pose (the rest of the root bone) before the PreTransform, and to the root bone of every frame of every clip of the animations that use this skeleton, in the same way. Use it when the frozen pose and the animations are rotated against the bind pose the skin is bound with (the model was rotated while it was animated). It does not move the bind pose or the skins: those follow the PreTransform only. It is baked in when they compile: no runtime cost.">>
         , obj_member<"AutoKinds",       &descriptor::m_bAutoKinds, member_help<"Bones whose Kind is Auto take the kind worked out from the file's skin weights (Bone, Rig). A Kind you set always wins. Off: Unknown until you set it"> >
+        , obj_member<"DropUnusedRig",   &descriptor::m_bDropUnusedRig, member_help<"Rig bones (controls) are left out of the runtime skeleton: their children hang off the nearest kept bone (the animation follows the skeleton). The root, sockets and bones with an intent stay"> >
         , obj_member<"RootBone",        &descriptor::m_RootBone >
         , obj_member<"MaskGroups",      &descriptor::m_MaskGroups >
         , obj_member<"CompactTree",     &descriptor::m_bCompactTree, member_flags<flags::DONT_SHOW> >

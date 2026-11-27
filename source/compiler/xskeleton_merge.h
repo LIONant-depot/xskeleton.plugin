@@ -88,7 +88,7 @@ namespace xskeleton_desc::merge
     // level can never be lower than its parent's (a parent can't be a "more complex", higher-
     // detail-only bone than its own children) - clamp-and-warn if the descriptor says otherwise.
     template<typename T_STATE>
-    xerr BuildMergedBones(const descriptor& Descriptor, const xraw3d::anim& Skeleton, std::vector<merged_bone>& Out, const std::function<void(std::string)>& Warning)
+    xerr BuildMergedBones(const descriptor& Descriptor, const xraw3d::anim& Skeleton, std::vector<merged_bone>& Out, const std::function<void(std::string)>& Warning, const std::unordered_set<std::string>* pDrop = nullptr)
     {
         std::unordered_map<std::string, const bone*> Overrides;
         CollectOverrides(Descriptor.m_RootBone, Overrides);
@@ -102,6 +102,8 @@ namespace xskeleton_desc::merge
             const auto* pOv = (It == Overrides.end()) ? nullptr : It->second;
 
             if (pOv && pOv->m_bDeleteBone)
+                continue;
+            if (pDrop && pDrop->count(Src.m_Name))      // (R170: an unused rig bone - nothing animated hangs under it, so nothing is re-parented)
                 continue;
 
             const bool bAuto    = !pOv || pOv->m_Kind == bone_kind::AUTO;      // (R170: Kind says it; Auto keeps what the old Type/Expose said)

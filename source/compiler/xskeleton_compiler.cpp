@@ -188,7 +188,7 @@ namespace xskeleton_compiler
         xerr BuildFinalSkeleton()
         {
             std::vector<merged_bone> Bones;
-            if (auto Err = xskeleton_desc::merge::BuildMergedBones<state>(m_Descriptor, m_Skeleton, Bones, [&](std::string Text) { LogMessage(xresource_pipeline::msg_type::WARNING, std::move(Text)); }); Err) return Err;
+            if (auto Err = xskeleton_desc::merge::BuildMergedBones<state>(m_Descriptor, m_Skeleton, Bones, [&](std::string Text) { LogMessage(xresource_pipeline::msg_type::WARNING, std::move(Text)); }, &m_DropRig); Err) return Err;
 
             std::vector<std::uint32_t> Hashes;
             if (auto Err = xskeleton_desc::merge::AssignNameHashesAndCheckCollisions<state>(Bones, Hashes); Err) return Err;
@@ -390,6 +390,43 @@ namespace xskeleton_compiler
                 m_Details.m_AutoKinds.clear();
                 for (int i = 0; i < n; ++i)
                     m_Details.m_AutoKinds.push_back(m_Weighted.empty() ? "Unknown" : Deform[i] ? "Bone" : Kids[i] ? "Rig" : "Unknown");
+
+                // DropRig: every bone that is Rig (the user's Kind, else the automatic one); never the root, a socket or a bone with an intent
+                m_DropRig.clear();
+                if (m_Descriptor.m_bDropUnusedRig)
+                {
+                    std::unordered_map<std::string, const xskeleton_desc::bone*> Ov; xskeleton_desc::merge::CollectOverrides(m_Descriptor.m_RootBone, Ov);
+                    std::vector<std::uint8_t> IsBone(n, 0), IsRig(n, 0), Keep(n, 0);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const auto It = Ov.find(m_Skeleton.m_Bone[i].m_Name); const auto* pOv = It == Ov.end() ? nullptr : It->second;
+                        const auto K = pOv ? pOv->m_Kind : xskeleton_desc::bone_kind::AUTO;
+                        const std::string& A = m_Details.m_AutoKinds[std::size_t(i)];
+                        IsBone[i] = K == xskeleton_desc::bone_kind::REGULAR || K == xskeleton_desc::bone_kind::VIRTUAL || (K == xskeleton_desc::bone_kind::AUTO && m_Descriptor.m_bAutoKinds && A == "Bone");
+                        IsRig[i]  = K == xskeleton_desc::bone_kind::RIG || (K == xskeleton_desc::bone_kind::AUTO && m_Descriptor.m_bAutoKinds && A == "Rig");
+                        Keep[i]   = m_Skeleton.m_Bone[i].m_iParent < 0 || (pOv && pOv->m_bExpose) || xskeleton_desc::ResolveIntent(pOv ? pOv->m_Intent : xskeleton_desc::bone_intent::AUTO, m_Skeleton.m_Bone[i].m_Name) != xskeleton::intent::NONE;      // (a motion bone stays: folded into its children, root motion would be spread over them)
+                    }
+                    // every Rig bone goes (Tomas 2026-11-27: the animation follows the skeleton; a rig at runtime is a waste and carries no animation):
+                    // its children re-parent onto the nearest kept ancestor. The root stays (a skeleton has exactly one), and sockets/intents.
+                    {   // one root: the chain from the root down to the lowest bone every kept bone hangs under stays (Dead Man: rig, c_pos, c_traj -
+                        // without it the body bones were left with many roots; it is also where ARP's root motion lives)
+                        std::vector<int> Common;
+                        bool bFirst = true;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            if ((IsRig[i] && !Keep[i]) || m_Skeleton.m_Bone[i].m_iParent < 0) continue;      // (the root's own one-bone path would cut the chain to it)
+                            std::vector<int> Path; for (int b = i; b >= 0 && b < n; b = m_Skeleton.m_Bone[b].m_iParent) Path.insert(Path.begin(), b);
+                            if (bFirst) { Common = Path; bFirst = false; continue; }
+                            std::size_t k = 0; while (k < Common.size() && k < Path.size() && Common[k] == Path[k]) ++k;
+                            Common.resize(k);
+                        }
+                        for (int b : Common) Keep[b] = 1;
+                    }
+                    std::vector<std::uint8_t> Drop(n, 0);
+                    for (int i = 0; i < n; ++i) Drop[i] = IsRig[i] && !Keep[i];
+                    for (int i = 0; i < n; ++i) if (Drop[i]) m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name);
+                    LogMessage(xresource_pipeline::msg_type::INFO, std::format("DropUnusedRig: {} rig bones left out of the runtime skeleton", m_DropRig.size()));
+                }
             }
 
             std::function<void(xskeleton_desc::details::bone&, int)> Build = [&](xskeleton_desc::details::bone& Dst, int iSrc)
@@ -603,6 +640,7 @@ namespace xskeleton_compiler
         xskeleton::skeleton          m_FinalSkeleton;
         xraw3d::anim                 m_Skeleton;
         std::unordered_set<std::string> m_Weighted;          // R170: the bones the file's meshes are weighted to (by raw name)
+        std::unordered_set<std::string> m_DropRig;           // R170: the unused rig bones left out (DropUnusedRig)
     };
 
     //------------------------------------------------------------------------------------
