@@ -5,6 +5,7 @@
 // The final bone list of a skeleton: the raw import merged with the descriptor's overrides. Shared by the Skeleton compiler and by the skin
 // compiler, which makes the bone manifest of the skeleton it imports itself (that skeleton is compiled only after the skin), so that the two
 // can never disagree on the bone order.
+#include <unordered_set>
 #include "dependencies/xraw3d/source/xraw3d.h"
 #include "dependencies/xstrtool/source/xstrtool.h"
 #include "plugins/xskeleton.plugin/source/xskeleton.h"

@@ -29,6 +29,7 @@ namespace xskeleton_desc
         }
 
         std::vector<std::string>    m_BoneList  = {};    // Flat list of every imported bone name, in import order.
+        std::vector<std::string>    m_AutoKinds = {};    // R170: parallel to BoneList - Bone, Rig or Unknown, worked out from the file's skin weights
         int                         m_NumBones  = 0;
         bone                        m_RootBone  = {};    // The imported hierarchy, as a tree, for display.
         bool                        m_bCompactTree = false;  // the tree is too deep for xproperty's paths: m_RootBone is empty here, the tree follows as the "BoneTree" table
@@ -84,6 +85,7 @@ namespace xskeleton_desc
         , obj_member<"RootBone",        &details::m_RootBone,   member_flags<flags::SHOW_READONLY> >
         , obj_member<"BoneList",        &details::m_BoneList,   member_flags<flags::SHOW_READONLY> >
         , obj_member<"NumBones",        &details::m_NumBones,   member_flags<flags::SHOW_READONLY> >
+        , obj_member<"AutoKinds",       &details::m_AutoKinds,  member_flags<flags::SHOW_READONLY> >
         , obj_member<"CompactTree",     &details::m_bCompactTree, member_flags<flags::DONT_SHOW> >
         )
     };

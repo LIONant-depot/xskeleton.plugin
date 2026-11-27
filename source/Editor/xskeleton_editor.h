@@ -509,6 +509,9 @@ namespace xskeleton_editor
         void ResolveKinds(const xskeleton::skeleton& Skeleton, const xskeleton_desc::descriptor* pDesc) noexcept
         {
             const auto Bones = Skeleton.getBones(); const int n = int(Bones.size());
+            std::unordered_map<std::string_view, std::string_view> Auto;     // (raw name -> the compiler's automatic kind, from the details)
+            if (pDesc && pDesc->m_bAutoKinds)
+                for (std::size_t k = 0; k < m_Details.m_BoneList.size() && k < m_Details.m_AutoKinds.size(); ++k) Auto[m_Details.m_BoneList[k]] = m_Details.m_AutoKinds[k];
             m_Kinds.assign(n, std::uint8_t(resolved_kind::UNKNOWN));
             int Count[int(resolved_kind::COUNT)] = {};
             for (int i = 0; i < n; ++i)
@@ -519,6 +522,8 @@ namespace xskeleton_editor
                 if (pOv && pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)
                     K = pOv->m_Kind == xskeleton_desc::bone_kind::REGULAR ? rk::REGULAR : pOv->m_Kind == xskeleton_desc::bone_kind::VIRTUAL ? rk::VIRTUAL : rk::RIG;
                 else if (Bones[i].m_Flags.m_bVirtual) K = rk::VIRTUAL;
+                else if (auto It = m_RawNames.find(Skeleton.getBoneNames()[i].m_NameHash); It != m_RawNames.end())
+                    if (auto A = Auto.find(It->second); A != Auto.end()) K = A->second == "Bone" ? rk::REGULAR : A->second == "Rig" ? rk::RIG : rk::UNKNOWN;
                 m_Kinds[i] = std::uint8_t(K); ++Count[int(K)];
             }
             m_Settings.m_KindCounts = std::format("{} bones", n);

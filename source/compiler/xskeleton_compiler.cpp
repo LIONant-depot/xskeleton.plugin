@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include "xskeleton_compiler.h"
 
 #include "dependencies/xraw3d/source/xraw3d.h"
@@ -42,9 +43,20 @@ namespace xskeleton_compiler
 
             Settings.m_bStaticGeometry = false;
             Settings.m_pSkeleton       = &m_Skeleton;
+            xraw3d::geom Geom;                                      // R170: the meshes too - which bones their vertices are weighted to (Bone vs Rig)
+            Settings.m_pGeom                  = &Geom;
+            Settings.m_bGenerateTBNInformation = false;
+            Settings.m_bGenerateNormals       = false;
 
             if (auto Err = Importer.Import(Path, Settings); Err)
                 return xerr::create_f<state, "Failed to import the asset">(Err);
+
+            m_Weighted.clear();
+            for (const auto& V : Geom.m_Vertex)
+                for (int j = 0; j < int(V.m_nWeights) && j < int(std::size(V.m_Weight)); ++j)
+                    if (V.m_Weight[j].m_Weight > 0.0f && V.m_Weight[j].m_iBone >= 0 && V.m_Weight[j].m_iBone < int(Geom.m_Bone.size()))
+                        m_Weighted.insert(Geom.m_Bone[std::size_t(V.m_Weight[j].m_iBone)].m_Name);
+            LogMessage(xresource_pipeline::msg_type::INFO, std::format("Skin weights: {} bones move vertices{}", m_Weighted.size(), m_Weighted.empty() ? " (no meshes or no weights in the file: Bone vs Rig unknown)" : ""));
 
             return {};
         }
@@ -362,6 +374,24 @@ namespace xskeleton_compiler
                 m_Details.m_BoneList.push_back(B.m_Name);
             m_Details.m_NumBones = static_cast<int>(m_Skeleton.m_Bone.size());
 
+            // R170: the automatic kind of every imported bone, from the file's skin weights: it moves vertices = Bone (not 'or bones under it do':
+            // ARP hangs every deform bone under c_traj, which made the rig a Bone); unweighted with children = Rig; else (an unweighted end bone, or no weights in the
+            // file at all) = Unknown. The editor shows it under Auto; a Kind set in the descriptor always wins (the user has the last word).
+            {
+                const int n = int(m_Skeleton.m_Bone.size());
+                std::vector<std::uint8_t> Deform(n, 0), Below(n, 0), Kids(n, 0);
+                for (int i = 0; i < n; ++i) Deform[i] = m_Weighted.count(m_Skeleton.m_Bone[i].m_Name) != 0;
+                for (int i = 0; i < n; ++i) if (const int p = m_Skeleton.m_Bone[i].m_iParent; p >= 0 && p < n) ++Kids[p];
+                for (bool bChanged = true; bChanged; )         // (parents are not always before their children in an import: settle)
+                {
+                    bChanged = false;
+                    for (int i = 0; i < n; ++i) if (const int p = m_Skeleton.m_Bone[i].m_iParent; p >= 0 && p < n && (Deform[i] | Below[i]) && !Below[p]) { Below[p] = 1; bChanged = true; }
+                }
+                m_Details.m_AutoKinds.clear();
+                for (int i = 0; i < n; ++i)
+                    m_Details.m_AutoKinds.push_back(m_Weighted.empty() ? "Unknown" : Deform[i] ? "Bone" : Kids[i] ? "Rig" : "Unknown");
+            }
+
             std::function<void(xskeleton_desc::details::bone&, int)> Build = [&](xskeleton_desc::details::bone& Dst, int iSrc)
             {
                 Dst.m_Name = m_Skeleton.m_Bone[iSrc].m_Name;
@@ -572,6 +602,7 @@ namespace xskeleton_compiler
 
         xskeleton::skeleton          m_FinalSkeleton;
         xraw3d::anim                 m_Skeleton;
+        std::unordered_set<std::string> m_Weighted;          // R170: the bones the file's meshes are weighted to (by raw name)
     };
 
     //------------------------------------------------------------------------------------
