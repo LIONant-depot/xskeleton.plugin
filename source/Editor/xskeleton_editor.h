@@ -365,6 +365,51 @@ namespace xskeleton_editor
         }
     };
 
+    // Mask layers (restored from the E23 skeleton editor, lost in the port): add, remove, rename - each one undo step
+    struct mask_layer_cmd : edit_cmd
+    {
+        enum class op { ADD, REMOVE, RENAME } m_Op;
+        xcmdline::parser::handle m_hLayer, m_hTo;
+        mask_layer_cmd(xundo::system& System, xeditor::descriptor_document& Doc, const xskeleton_desc::details& Details, op Op) noexcept
+            : edit_cmd(System, Doc, Details, Op == op::ADD ? "AddMaskLayer" : Op == op::REMOVE ? "RemoveMaskLayer" : "RenameMaskLayer"
+                      , Op == op::ADD ? "Adds a mask layer (undoable). Usage: AddMaskLayer [-Layer \"name\"] (no name: Layer1, Layer2...)"
+                      : Op == op::REMOVE ? "Removes a mask layer and its weights (undoable). Usage: RemoveMaskLayer -Layer \"name\""
+                      : "Renames a mask layer (undoable). Usage: RenameMaskLayer -Layer \"old\" -To \"new\""), m_Op(Op)
+        { RegisterArguments(); }
+        void RegisterArguments() noexcept override
+        {
+            m_hLayer = m_Parser.addOption("Layer", "The mask layer's name", m_Op != op::ADD, 1);
+            if (m_Op == op::RENAME) m_hTo = m_Parser.addOption("To", "The new name", true, 1);
+        }
+        const char* OpName() const noexcept { return m_Op == op::ADD ? "AddMaskLayer" : m_Op == op::REMOVE ? "RemoveMaskLayer" : "RenameMaskLayer"; }
+        std::string Redo() noexcept override
+        {
+            if (!m_Doc.isLoaded()) return std::string(OpName()) + ": nothing loaded";
+            auto& D = Desc(); std::string Layer, To;
+            xeditor::cmd_util::GetArg(m_Parser, m_hLayer, Layer);
+            if (m_Op == op::ADD)
+            {
+                if (Layer.empty()) for (int n = 1; ; ++n) { Layer = std::format("Layer{}", n); if (D.findMaskGroup(Layer) < 0) break; }
+                if (D.findMaskGroup(Layer) >= 0) return std::format("AddMaskLayer: '{}' exists", Layer);
+                D.m_MaskGroups.push_back({ .m_Name = Layer });
+            }
+            else
+            {
+                const int i = D.findMaskGroup(Layer);
+                if (i < 0) return std::format("{}: no mask layer '{}'", OpName(), Layer);
+                if (m_Op == op::REMOVE) D.m_MaskGroups.erase(D.m_MaskGroups.begin() + i);
+                else
+                {
+                    if (!xeditor::cmd_util::GetArg(m_Parser, m_hTo, To) || To.empty()) return "RenameMaskLayer: -To needs a name";
+                    if (D.findMaskGroup(To) >= 0) return std::format("RenameMaskLayer: '{}' exists", To);
+                    D.m_MaskGroups[i].m_Name = To;
+                }
+            }
+            m_Doc.m_bDirty = true;
+            return {};
+        }
+    };
+
     // SetTemplate: the skeleton family template (Auto, None or a family by name)
     struct set_template_cmd : edit_cmd
     {
@@ -555,6 +600,7 @@ namespace xskeleton_editor
         xskeleton_desc::details                                 m_Details;              // the imported hierarchy, from the compiler's log
         set_bone_cmd                                            m_SetBone;
         set_template_cmd                                        m_SetTemplate;
+        mask_layer_cmd                                          m_AddMaskLayer, m_RemoveMaskLayer, m_RenameMaskLayer;
         match_lod_cmd                                           m_MatchLOD;
         set_mask_weight_cmd                                     m_SetMaskWeight;
         xeditor::set_preview_cmd<view_settings>                 m_SetPreview;
@@ -575,6 +621,8 @@ namespace xskeleton_editor
         xeditor::inspector_panel                                m_SetupInspector{ "Skeleton Template" };
         template_panel                                          m_TemplateUI;
         bool                                                    m_bTemplateStale = false;
+        char                                                    m_LayerName[128] = {};
+        std::string                                             m_LayerNameFor;
         setup_status&                                         m_Setup = m_TemplateUI.m_Setup;
         constraints_props                                       m_CProps;                   // (filled each frame, drawn by the inspector, read back: SyncConstraints / ApplyConstraints)
         bool                                                    m_bCPCommitted = false;     // (no field is being edited: edits are applied when they end, not while dragging)
@@ -716,7 +764,7 @@ namespace xskeleton_editor
 
         session(xresource::full_guid Guid, xresource_editor::library::guid LibraryGuid, xgpu::device* pDevice) noexcept
             : descriptor_editor("Skeleton", Guid, LibraryGuid, pDevice)
-            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
+            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_AddMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::ADD), m_RemoveMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::REMOVE), m_RenameMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::RENAME), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
             , m_SetPreview(m_Undo, m_Settings), m_ListPreview(m_Undo, m_Settings)
             , m_CameraCmds(m_Undo, m_Scene.Camera())
             , m_ListBones      (m_Undo, *this, query_cmd::kind::list_bones,      "ListBones",      "Every compiled bone: index, name, raw name, parent, flags, LOD and its override. Usage: ListBones")
@@ -1682,7 +1730,32 @@ namespace xskeleton_editor
             {
                 if (ImGui::Selectable("None", m_Settings.m_ActiveLayer.empty())) m_Settings.m_ActiveLayer.clear();
                 for (auto& G : pDesc->m_MaskGroups) if (ImGui::Selectable(G.m_Name.c_str(), G.m_Name == m_Settings.m_ActiveLayer)) m_Settings.m_ActiveLayer = G.m_Name;
+                ImGui::Separator();
+                if (ImGui::Selectable("+ Create New Layer"))           // auto-named (Layer1, Layer2...): the rename box beside the combo retypes it at once
+                {
+                    const auto Before = pDesc->m_MaskGroups.size();
+                    m_Undo.Execute("AddMaskLayer");
+                    if (pDesc->m_MaskGroups.size() > Before) m_Settings.m_ActiveLayer = pDesc->m_MaskGroups.back().m_Name;
+                }
+                if (!m_Settings.m_ActiveLayer.empty() && ImGui::Selectable("Delete Active Layer"))
+                {
+                    m_Undo.Execute(std::format("RemoveMaskLayer -Layer {}", xeditor::Quote(m_Settings.m_ActiveLayer)));
+                    m_Settings.m_ActiveLayer.clear();
+                }
                 ImGui::EndCombo();
+            }
+            if (!m_Settings.m_ActiveLayer.empty() && pDesc->findMaskGroup(m_Settings.m_ActiveLayer) < 0) m_Settings.m_ActiveLayer.clear();     // (renamed or removed elsewhere, or undone)
+            if (!m_Settings.m_ActiveLayer.empty())
+            {
+                if (m_LayerNameFor != m_Settings.m_ActiveLayer) { std::snprintf(m_LayerName, sizeof(m_LayerName), "%s", m_Settings.m_ActiveLayer.c_str()); m_LayerNameFor = m_Settings.m_ActiveLayer; }
+                ImGui::SameLine(); ImGui::SetNextItemWidth(160.0f);
+                if ((ImGui::InputText("##RenameMaskLayer", m_LayerName, sizeof(m_LayerName), ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit())
+                    && m_LayerName[0] && m_Settings.m_ActiveLayer != m_LayerName)
+                {
+                    if (m_Undo.Execute(std::format("RenameMaskLayer -Layer {} -To {}", xeditor::Quote(m_Settings.m_ActiveLayer), xeditor::Quote(std::string(m_LayerName)))).empty())
+                        m_Settings.m_ActiveLayer = m_LayerNameFor = m_LayerName;
+                }
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("The active layer's name: type a new one and press Enter");
             }
             ImGui::Separator();
 
