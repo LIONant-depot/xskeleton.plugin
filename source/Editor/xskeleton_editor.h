@@ -1021,8 +1021,7 @@ namespace xskeleton_editor
                         {
                             const float S = ViewScale();
                             m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
-                            m_PullBase = m_bTestPose ? m_TestPose : m_JRest;
-                            m_PullPlane = m_PullTargetView = m_FrozenView[m_PullEff] + xmath::fvec3(d[0], d[1], d[2]) * S;
+                            m_PullPlane = m_PullTargetView = BeginPullBase(S) + xmath::fvec3(d[0], d[1], d[2]) * S;      // (from the hand where the pull starts)
                             SolvePull(S); m_bPullHeld = true;
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                         }
@@ -1729,8 +1728,28 @@ namespace xskeleton_editor
                 m_Ik.Setup(m_JParents, Lim);
             }
             else m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
-            m_PullBase  = m_bTestPose ? m_TestPose : m_JRest;     // a pull solves from the pose it started on (and from its last result, kept only when as good: SolvePull)
-            m_PullPlane = m_PullTargetView = m_Scaled[m_PullEff].m_Position;
+            m_PullPlane = m_PullTargetView = BeginPullBase(ViewScale());     // a pull solves from the pose it started on (and from its last result, kept only when as good: SolvePull)
+        }
+
+        // The pose a pull starts from: the test pose (else the rest) with the chain's joints that are outside their limits put on them - Lilly's
+        // rest sat outside Tomas's edited upper-arm limit: the solve moved the arm onto it while the handle stayed at a hand the arm cannot
+        // reach. A moved pose becomes the test pose (what is drawn); returns where the effector is in it (view space): the handle's start.
+        xmath::fvec3 BeginPullBase(float S) noexcept
+        {
+            using namespace xanimation;
+            m_PullBase = m_bTestPose ? m_TestPose : m_JRest;
+            bool bMoved = false;
+            for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a])     // (SolvePull's chain)
+            {
+                if (a >= int(m_JointRes.m_Limits.size()) || (m_bJInclude && a == m_JIncludeBone)) continue;    // (Include lifts that joint's limit)
+                if (IsInside(m_JointRes.m_Limits[a], m_PullBase.m_Rotation[a])) continue;
+                m_PullBase.m_Rotation[a] = ClampToLimit(m_JointRes.m_Limits[a], m_PullBase.m_Rotation[a]); bMoved = true;
+            }
+            if (bMoved) { m_TestPose = m_PullBase; m_bTestPose = true; }
+            std::vector<xmath::fquat> R; std::vector<xmath::fvec3> Pr, Pb;
+            details::WorldRP(skeleton_view{ m_JParents }, m_JRest, R, Pr);
+            details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, R, Pb);
+            return m_FrozenView[m_PullEff] + (Pb[m_PullEff] - Pr[m_PullEff]) * S;
         }
 
         // The pull's request (the effector toward the held target) solved from the pose the pull started on; the same request again after
