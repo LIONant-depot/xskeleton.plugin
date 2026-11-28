@@ -439,7 +439,7 @@ namespace xskeleton_compiler
                         const std::string& A = m_Details.m_AutoKinds[std::size_t(i)];
                         IsBone[i] = K == xskeleton_desc::bone_kind::REGULAR || K == xskeleton_desc::bone_kind::VIRTUAL || (K == xskeleton_desc::bone_kind::AUTO && m_Descriptor.m_bAutoKinds && A == "Bone");
                         IsRig[i]  = K == xskeleton_desc::bone_kind::RIG || (K == xskeleton_desc::bone_kind::AUTO && m_Descriptor.m_bAutoKinds && A == "Rig");
-                        Keep[i]   = m_Skeleton.m_Bone[i].m_iParent < 0 || (pOv && pOv->m_bExpose) || xskeleton_desc::ResolveIntent(pOv ? pOv->m_Intent : xskeleton_desc::bone_intent::AUTO, m_Skeleton.m_Bone[i].m_Name) != xskeleton::intent::NONE;      // (a motion bone stays: folded into its children, root motion would be spread over them)
+                        Keep[i]   = m_Skeleton.m_Bone[i].m_iParent < 0 || (pOv && (pOv->m_bExpose || pOv->m_bKeepBone)) || xskeleton_desc::ResolveIntent(pOv ? pOv->m_Intent : xskeleton_desc::bone_intent::AUTO, m_Skeleton.m_Bone[i].m_Name) != xskeleton::intent::NONE;      // (a motion bone stays: folded into its children, root motion would be spread over them)
                     }
                     // every Rig bone goes (Tomas 2026-11-27: the animation follows the skeleton; a rig at runtime is a waste and carries no animation):
                     // its children re-parent onto the nearest kept ancestor. The root stays (a skeleton has exactly one), and sockets/intents.
@@ -470,7 +470,7 @@ namespace xskeleton_compiler
                     {
                         if (m_Details.m_AutoKinds[std::size_t(i)] != "Unknown" || m_Skeleton.m_Bone[i].m_iParent < 0) continue;
                         const auto It = Ov.find(m_Skeleton.m_Bone[i].m_Name); const auto* pOv = It == Ov.end() ? nullptr : It->second;
-                        if (pOv && (pOv->m_bExpose || pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)) continue;
+                        if (pOv && (pOv->m_bExpose || pOv->m_bKeepBone || pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)) continue;     // (the user's Keep wins)
                         if (m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name).second) ++nDel;
                     }
                     LogMessage(xresource_pipeline::msg_type::INFO, std::format("UnknownBones Delete: {} bones of unknown kind left out", nDel));

@@ -121,6 +121,7 @@ namespace xskeleton_desc
         bone_kind               m_Kind          = bone_kind::AUTO;
         bool                    m_bExpose       = false;                 // Show as a socket/attachment point in editors that consume this skeleton.
         bool                    m_bDeleteBone   = false;                 // Marks this (imported) bone for removal from the compiled skeleton.
+        bool                    m_bKeepBone     = false;                 // The user keeps this bone whatever the skeleton's rules say (DropUnusedRig, UnknownBones Delete): the user has the final word
         int                     m_LODLevel      = 0;                     // Highest LOD index at which this bone is still active; frozen at its rest pose beyond it. 0 = always active.
         bone_intent             m_Intent        = bone_intent::AUTO;     // What the bone is for (xskeleton::intent); AUTO: the suggestion from its name
         std::vector<bone>       m_Bones         = {};                    // Children - see the struct comment.
@@ -132,7 +133,8 @@ namespace xskeleton_desc
         , obj_member<"Kind",         &bone::m_Kind, member_enum_span<bone_kind_v>, member_help<"What the bone is. Bone: skinned and animated. Virtual: driven by code, no animation data. Rig: a control, no vertices. Auto: not known yet (from the skins and animations when there are any)"> >
         , obj_member<"Type",         &bone::m_Type, member_enum_span<bone_type_v>, member_flags<flags::DONT_SHOW> >
         , obj_member<"Expose",       &bone::m_bExpose, member_help<"A socket: an attach point (a prop in the hand). Any bone can be one"> >
-        , obj_member<"DeleteBone",   &bone::m_bDeleteBone >
+        , obj_member<"DeleteBone",   &bone::m_bDeleteBone, member_help<"Leave this bone out of the compiled skeleton (your choice: it wins over the skeleton's rules)"> >
+        , obj_member<"KeepBone",     &bone::m_bKeepBone, member_help<"Keep this bone even when a skeleton rule (DropUnusedRig, UnknownBones Delete) would leave it out (your choice wins)"> >
         , obj_member<"LODLevel",     &bone::m_LODLevel >
         , obj_member<"Intent",       &bone::m_Intent, member_enum_span<bone_intent_v> >
         , obj_member<"Bones",        &bone::m_Bones >
@@ -432,7 +434,7 @@ namespace xskeleton_desc
                 {
                     auto& B     = Rows[i].m_Bone;
                     float Legacy[9] = {}; int LegacyLock = 0;
-                    int   Type  = static_cast<int>(B.m_Type), Expose = B.m_bExpose, Delete = B.m_bDeleteBone;
+                    int   Type  = static_cast<int>(B.m_Type), Expose = B.m_bExpose, Delete = B.m_bDeleteBone ? 1 : B.m_bKeepBone ? 2 : 0;     // (Delete column: 0 the rules decide, 1 deleted by the user, 2 kept by the user)
                     false
                     || (Err = File.Field("Parent",   Rows[i].m_Parent))
                     || (Err = File.Field("Name",     B.m_Name))
@@ -445,7 +447,7 @@ namespace xskeleton_desc
                                         || (Err = File.Field("Rotation", Legacy[3], Legacy[4], Legacy[5]))
                                         || (Err = File.Field("Position", Legacy[6], Legacy[7], Legacy[8]))
                                         || (Err = File.Field("Lock",     LegacyLock))));
-                    B.m_Type = static_cast<bone_type>(Type); B.m_bExpose = Expose != 0; B.m_bDeleteBone = Delete != 0;
+                    B.m_Type = static_cast<bone_type>(Type); B.m_bExpose = Expose != 0; B.m_bDeleteBone = Delete == 1; B.m_bKeepBone = Delete == 2;
                 }); Err) return Err;
 
             // The intents the user set, in their own record (only the bones off AUTO): a descriptor saved before intents existed has none
