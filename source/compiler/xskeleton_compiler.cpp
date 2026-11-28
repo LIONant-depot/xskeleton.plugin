@@ -407,6 +407,7 @@ namespace xskeleton_compiler
                 m_Details.m_BoneList.push_back(B.m_Name);
             m_Details.m_NumBones = static_cast<int>(m_Skeleton.m_Bone.size());
 
+            std::unordered_map<std::string, std::string> DroppedBy;      // (bone -> the skeleton rule that leaves it out: written to details for the editor)
             // R170: the automatic kind of every imported bone, from the file's skin weights: it moves vertices = Bone (not 'or bones under it do':
             // ARP hangs every deform bone under c_traj, which made the rig a Bone); unweighted with children = Rig; else (an unweighted end bone, or no weights in the
             // file at all) = Unknown. The editor shows it under Auto; a Kind set in the descriptor always wins (the user has the last word).
@@ -459,7 +460,7 @@ namespace xskeleton_compiler
                     }
                     std::vector<std::uint8_t> Drop(n, 0);
                     for (int i = 0; i < n; ++i) Drop[i] = IsRig[i] && !Keep[i];
-                    for (int i = 0; i < n; ++i) if (Drop[i]) m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name);
+                    for (int i = 0; i < n; ++i) if (Drop[i]) { m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name); DroppedBy[m_Skeleton.m_Bone[i].m_Name] = "DropUnusedRig"; }
                     LogMessage(xresource_pipeline::msg_type::INFO, std::format("DropUnusedRig: {} rig bones left out of the runtime skeleton", m_DropRig.size()));
                 }
                 if (m_Descriptor.m_UnknownBones == xskeleton_desc::unknown_bones::DELETE)      // (Auto's leftovers deleted: not a socket, no user Kind)
@@ -471,11 +472,13 @@ namespace xskeleton_compiler
                         if (m_Details.m_AutoKinds[std::size_t(i)] != "Unknown" || m_Skeleton.m_Bone[i].m_iParent < 0) continue;
                         const auto It = Ov.find(m_Skeleton.m_Bone[i].m_Name); const auto* pOv = It == Ov.end() ? nullptr : It->second;
                         if (pOv && (pOv->m_bExpose || pOv->m_bKeepBone || pOv->m_Kind != xskeleton_desc::bone_kind::AUTO)) continue;     // (the user's Keep wins)
-                        if (m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name).second) ++nDel;
+                        if (m_DropRig.insert(m_Skeleton.m_Bone[i].m_Name).second) { ++nDel; DroppedBy[m_Skeleton.m_Bone[i].m_Name] = "UnknownBones"; }
                     }
                     LogMessage(xresource_pipeline::msg_type::INFO, std::format("UnknownBones Delete: {} bones of unknown kind left out", nDel));
                 }
             }
+            m_Details.m_DroppedBy.assign(m_Details.m_BoneList.size(), std::string());      // (who left each bone out: the editor shows it, it never guesses the rule)
+            for (std::size_t k = 0; k < m_Details.m_BoneList.size(); ++k) if (const auto It = DroppedBy.find(m_Details.m_BoneList[k]); It != DroppedBy.end()) m_Details.m_DroppedBy[k] = It->second;
 
             std::function<void(xskeleton_desc::details::bone&, int)> Build = [&](xskeleton_desc::details::bone& Dst, int iSrc)
             {

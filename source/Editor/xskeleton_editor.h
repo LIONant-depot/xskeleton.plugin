@@ -1368,14 +1368,14 @@ namespace xskeleton_editor
         {
             if (pOverride && pOverride->m_bDeleteBone) return "deleted by you (its Delete box)";
             if (pOverride && pOverride->m_bKeepBone) return nullptr;      // (kept by the user: the rules never override it)
-            const auto* pD = const_cast<session*>(this)->Desc();
-            if (!pD) return nullptr;
-            if (pOverride && (pOverride->m_bExpose || (pOverride->m_Kind != xskeleton_desc::bone_kind::AUTO && pOverride->m_Kind != xskeleton_desc::bone_kind::RIG))) return nullptr;
-            std::string_view Auto;
-            for (std::size_t k = 0; k < m_Details.m_BoneList.size() && k < m_Details.m_AutoKinds.size(); ++k) if (m_Details.m_BoneList[k] == Raw) { Auto = m_Details.m_AutoKinds[k]; break; }
-            const bool bRig = (pOverride && pOverride->m_Kind == xskeleton_desc::bone_kind::RIG) || Auto == "Rig";
-            if (pD->m_bDropUnusedRig && bRig) return "deleted automatically: a rig bone with nothing animated under it (the skeleton's DropUnusedRig is on)";
-            if (pD->m_UnknownBones == xskeleton_desc::unknown_bones::DELETE && Auto == "Unknown" && !(pOverride && pOverride->m_Kind != xskeleton_desc::bone_kind::AUTO)) return "deleted automatically: Auto could not tell what it is (the skeleton's UnknownBones is Delete)";
+            // the compile says which rule left it out (details DroppedBy): never re-derived here (the rule keeps the root chain, sockets, intents)
+            for (std::size_t k = 0; k < m_Details.m_BoneList.size() && k < m_Details.m_DroppedBy.size(); ++k)
+                if (m_Details.m_BoneList[k] == Raw)
+                {
+                    if (m_Details.m_DroppedBy[k] == "DropUnusedRig") return "deleted automatically: a rig bone with nothing animated under it (the skeleton's DropUnusedRig is on)";
+                    if (m_Details.m_DroppedBy[k] == "UnknownBones")  return "deleted automatically: Auto could not tell what it is (the skeleton's UnknownBones is Delete)";
+                    break;
+                }
             return nullptr;
         }
 
