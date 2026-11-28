@@ -189,6 +189,19 @@ namespace xskeleton_desc
     , xproperty::settings::enum_item("Humanoid v3", joint_profile::HUMANOID_V3)
     , xproperty::settings::enum_item("Humanoid v4", joint_profile::HUMANOID_V4)      // v3 + fingers, Driven helpers, a generic limit on every other bone
     };
+    // The skeleton template (a family recipe, xanimation_skeleton_family.h): Auto detects it, None uses none; names match the recipes
+    enum class skeleton_template : std::uint8_t { AUTO, NONE, XLION_HUMANOID, MIXAMO, UE5_MANNEQUIN, UE4_MANNEQUIN, BIPED, REALLUSION_CC, AUTO_RIG_PRO };
+    static constexpr auto skeleton_template_v = std::array
+    { xproperty::settings::enum_item("Auto",           skeleton_template::AUTO)
+    , xproperty::settings::enum_item("None",           skeleton_template::NONE)
+    , xproperty::settings::enum_item("xLION Humanoid", skeleton_template::XLION_HUMANOID)
+    , xproperty::settings::enum_item("Mixamo",         skeleton_template::MIXAMO)
+    , xproperty::settings::enum_item("UE5 Mannequin",  skeleton_template::UE5_MANNEQUIN)
+    , xproperty::settings::enum_item("UE4 Mannequin",  skeleton_template::UE4_MANNEQUIN)
+    , xproperty::settings::enum_item("3ds Max Biped",  skeleton_template::BIPED)
+    , xproperty::settings::enum_item("Reallusion CC",  skeleton_template::REALLUSION_CC)
+    , xproperty::settings::enum_item("Auto-Rig Pro",   skeleton_template::AUTO_RIG_PRO)
+    };
     enum class joint_geometry : std::uint8_t { FREE, FIXED, HINGE, BALL };
     static constexpr auto joint_geometry_v = std::array
     { xproperty::settings::enum_item("Free",  joint_geometry::FREE)
@@ -398,6 +411,7 @@ namespace xskeleton_desc
         bool                        m_bDropUnusedRig = false; // R170: Rig bones are left out of the compiled skeleton (the root, sockets and bones with an intent stay). Off by default: on, an existing skeleton shrinks and its skins must be recompiled (they do not depend on it yet)
         bool                        m_bCompactTree  = false;  // the bone tree is too deep for xproperty's paths: RootBone is empty in the properties, the tree follows as the "BoneOverrides" table
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
+        skeleton_template           m_Template      = skeleton_template::AUTO;      // the family template: Auto detects it (suggests only; nothing is changed by it)
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
         std::vector<joint_override> m_JointOverrides = {};
         std::vector<pose_check>     m_PoseChecks     = {};     // editor only: the saved test poses (re-run after every limit edit)
@@ -512,6 +526,7 @@ namespace xskeleton_desc
         , obj_member<"MaskGroups",      &descriptor::m_MaskGroups >
         , obj_member<"CompactTree",     &descriptor::m_bCompactTree, member_flags<flags::DONT_SHOW> >
         , obj_member<"JointLimits",     &descriptor::m_JointLimits,  member_enum_span<joint_limits_mode_v>, member_help<"Off: every joint is free (as before). On: each joint has a limit - its override, else the profile's (through the bone names), else unspecified (free). Read by posing, runtime IK, validation, the nervous system and physics.">>
+        , obj_member<"Template",        &descriptor::m_Template, member_enum_span<skeleton_template_v>, member_help<"The skeleton family template: Auto (detect it), None, or a family. It suggests a setup and says what the skeleton is ready for; it changes nothing by itself">>
         , obj_member<"JointProfile",    &descriptor::m_JointProfile, member_enum_span<joint_profile_v>, member_help<"The preset the joints without an override take, pinned by version.">>
         , obj_member<"JointOverrides",  &descriptor::m_JointOverrides >
         , obj_member<"PoseChecks",      &descriptor::m_PoseChecks, member_help<"Saved test poses (editor only): requests the joint limits must keep allowing; the Constraints panel re-runs them after every limit edit.">>

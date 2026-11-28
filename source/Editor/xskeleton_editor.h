@@ -109,6 +109,21 @@ namespace xskeleton_editor
     };
     XPROPERTY_REG(setup_status)
 
+    // The top of the Bone Hierarchy: the template choice (saved in the descriptor through SetTemplate) and, when a template applies (one
+    // chosen, or Auto found a family), the Skeleton Setup it suggests - closed until opened
+    struct template_panel
+    {
+        xskeleton_desc::skeleton_template   m_Template = xskeleton_desc::skeleton_template::AUTO;
+        setup_status                        m_Setup;
+        bool                                m_bApplies = false;
+        XPROPERTY_DEF
+        ( "SkeletonTemplate", template_panel
+        , obj_member<"Template",      &template_panel::m_Template, member_enum_span<xskeleton_desc::skeleton_template_v>, member_help<"Auto (the default) detects the family; None uses no template; or choose one. It suggests a setup and says what the skeleton is ready for - it changes nothing by itself">>
+        , obj_member<"SkeletonSetup", &template_panel::m_Setup, member_ui_open<false>, member_dynamic_flags<+[](const template_panel& O) { xproperty::flags::type F{}; F.m_bDontShow = !O.m_bApplies; return F; }>>
+        )
+    };
+    XPROPERTY_REG(template_panel)
+
     //--------------------------------------------------------------------------------------------
     // Edits of what the compiler does with bones. A bone is named by its raw import name; several are given one per line. Every one snapshots
     // the descriptor first, so undo puts back everything it touched, including the entries it had to create.
@@ -350,6 +365,24 @@ namespace xskeleton_editor
         }
     };
 
+    // SetTemplate: the skeleton family template (Auto, None or a family by name)
+    struct set_template_cmd : edit_cmd
+    {
+        xcmdline::parser::handle m_hTemplate;
+        set_template_cmd(xundo::system& System, xeditor::descriptor_document& Doc, const xskeleton_desc::details& Details) noexcept
+            : edit_cmd(System, Doc, Details, "SetTemplate", "Sets the skeleton family template (undoable). Usage: SetTemplate -Template \"Auto\" | \"None\" | \"UE5 Mannequin\" | \"Mixamo\" | ...")
+        { RegisterArguments(); }
+        void RegisterArguments() noexcept override { m_hTemplate = m_Parser.addOption("Template", "Auto, None or a family name", true, 1); }
+        std::string Redo() noexcept override
+        {
+            if (!m_Doc.isLoaded()) return "SetTemplate: nothing loaded";
+            std::string T; if (!xeditor::cmd_util::GetArg(m_Parser, m_hTemplate, T)) return "SetTemplate: bad arguments";
+            for (const auto& I : xskeleton_desc::skeleton_template_v) if (xstrtool::findI(I.m_pName, T) == 0 && std::string_view(I.m_pName).size() == T.size()) { Desc().m_Template = static_cast<xskeleton_desc::skeleton_template>(I.m_Value); m_Doc.m_bDirty = true; return {}; }
+            std::string All; for (const auto& I : xskeleton_desc::skeleton_template_v) All += std::string(All.empty() ? "" : ", ") + I.m_pName;
+            return "SetTemplate: no template '" + T + "' (" + All + ")";
+        }
+    };
+
     // SetMaskWeight: the weight of bones in a mask layer, optionally down their whole subtrees
     struct set_mask_weight_cmd : edit_cmd
     {
@@ -521,6 +554,7 @@ namespace xskeleton_editor
 
         xskeleton_desc::details                                 m_Details;              // the imported hierarchy, from the compiler's log
         set_bone_cmd                                            m_SetBone;
+        set_template_cmd                                        m_SetTemplate;
         match_lod_cmd                                           m_MatchLOD;
         set_mask_weight_cmd                                     m_SetMaskWeight;
         xeditor::set_preview_cmd<view_settings>                 m_SetPreview;
@@ -538,8 +572,10 @@ namespace xskeleton_editor
         view_settings                                           m_Settings;
         xeditor::inspector_panel                                m_SettingsInspector{ "Skeleton View" };
         xeditor::inspector_panel                                m_ConstraintsInspector{ "Constraints" };
-        xeditor::inspector_panel                                m_SetupInspector{ "Skeleton Setup" };
-        setup_status                                            m_Setup;
+        xeditor::inspector_panel                                m_SetupInspector{ "Skeleton Template" };
+        template_panel                                          m_TemplateUI;
+        bool                                                    m_bTemplateStale = false;
+        setup_status&                                         m_Setup = m_TemplateUI.m_Setup;
         constraints_props                                       m_CProps;                   // (filled each frame, drawn by the inspector, read back: SyncConstraints / ApplyConstraints)
         bool                                                    m_bCPCommitted = false;     // (no field is being edited: edits are applied when they end, not while dragging)
 
@@ -680,7 +716,7 @@ namespace xskeleton_editor
 
         session(xresource::full_guid Guid, xresource_editor::library::guid LibraryGuid, xgpu::device* pDevice) noexcept
             : descriptor_editor("Skeleton", Guid, LibraryGuid, pDevice)
-            , m_SetBone(m_Undo, m_Document, m_Details), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
+            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
             , m_SetPreview(m_Undo, m_Settings), m_ListPreview(m_Undo, m_Settings)
             , m_CameraCmds(m_Undo, m_Scene.Camera())
             , m_ListBones      (m_Undo, *this, query_cmd::kind::list_bones,      "ListBones",      "Every compiled bone: index, name, raw name, parent, flags, LOD and its override. Usage: ListBones")
@@ -700,7 +736,9 @@ namespace xskeleton_editor
         {
             m_SettingsInspector.BindObject(*xproperty::getObjectByType<view_settings>(), &m_Settings);
             m_ConstraintsInspector.BindObject(*xproperty::getObjectByType<constraints_props>(), &m_CProps);
-            m_SetupInspector.BindObject(*xproperty::getObjectByType<setup_status>(), &m_Setup);
+            m_SetupInspector.BindObject(*xproperty::getObjectByType<template_panel>(), &m_TemplateUI);
+            m_SetupInspector.m_Inspector.m_OnChangeEvent.m_Delegates.clear();
+            m_SetupInspector.m_Inspector.m_OnChangeEvent.Register<&session::OnTemplateChange>(*this);
             m_bLastNormalize = m_Settings.m_bNormalizeSize;
 
             AddPanel("Skeleton View",      dock::left,   [this] { m_SettingsInspector.Show(); });
@@ -847,13 +885,17 @@ namespace xskeleton_editor
             // frame: the motion glyph turns it with the bone (bone_world::m_FacingLocal)
             {
                 std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp; float Fd = 0;
-                m_Setup = {};
+                m_Setup = {}; m_TemplateUI.m_bApplies = false;
+                const auto Choice = Desc() ? Desc()->m_Template : xskeleton_desc::skeleton_template::AUTO;
+                m_TemplateUI.m_Template = Choice;
+                std::string Chosen; for (const auto& I : xskeleton_desc::skeleton_template_v) if (I.m_Value == std::uint32_t(Choice) && Choice != xskeleton_desc::skeleton_template::AUTO && Choice != xskeleton_desc::skeleton_template::NONE) Chosen = I.m_pName;
                 if (JointRig(Nm, Pa, Rp) && Rp.count() == int(Bones.size()))
                 {
                     std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
                     Fd = xanimation::MeasureFacingDeg(xanimation::skeleton_view{ Pa }, Vw, Rp) * xskeleton_joints::deg_v;
-                    const auto Ready = xanimation::ReadinessOf(xanimation::skeleton_view{ Pa }, Vw, Rp);
-                    m_Setup.m_Template = "Auto: " + Ready.m_Family.m_Family;
+                    const auto Ready = xanimation::ReadinessOf(xanimation::skeleton_view{ Pa }, Vw, Rp, Chosen);
+                    m_Setup.m_Template = (Chosen.empty() ? "Auto: " : "") + Ready.m_Family.m_Family;
+                    m_TemplateUI.m_bApplies = Choice != xskeleton_desc::skeleton_template::NONE && (!Chosen.empty() || Ready.m_Family.m_Family != "Generic");
                     for (const auto& W : Ready.m_Family.m_Why) m_Setup.m_Evidence += (m_Setup.m_Evidence.empty() ? "" : "; ") + W;
                     for (const auto& L : Ready.m_Lines)
                     {
@@ -960,6 +1002,13 @@ namespace xskeleton_editor
                 Rest.m_Position[i] = Rests[i].m_RestPose.m_Position; Rest.m_Rotation[i] = Rests[i].m_RestPose.m_Rotation.NormalizeSafeCopy(); Rest.m_Scale[i] = Rests[i].m_RestPose.m_Scale;
             }
             return true;
+        }
+
+        // the Template dropdown changed: the choice goes to the descriptor through SetTemplate (undoable), the setup is read again
+        void OnTemplateChange(xproperty::inspector&, const xproperty::ui::undo::cmd&) noexcept
+        {
+            for (const auto& I : xskeleton_desc::skeleton_template_v) if (I.m_Value == std::uint32_t(m_TemplateUI.m_Template)) m_Undo.Execute(std::format("SetTemplate -Template \"{}\"", I.m_pName));
+            m_bTemplateStale = true;
         }
 
         std::string DescriptorSnapshot() noexcept
@@ -1625,6 +1674,7 @@ namespace xskeleton_editor
             if (!pSkeleton) { ImGui::TextWrapped("%s", m_ErrorMessage.empty() ? "Nothing to show." : m_ErrorMessage.c_str()); return; }
             if (m_Details.m_RootBone.m_Name.empty()) { ImGui::TextDisabled("No bone information yet: compile the skeleton."); return; }
 
+            if (m_bTemplateStale) { m_bTemplateStale = false; ComputePoses(*pSkeleton); }
             m_SetupInspector.Show();
             ImGui::Text("%d bones", int(pSkeleton->getBones().size()));
             const int iLayer = pDesc->findMaskGroup(m_Settings.m_ActiveLayer);
