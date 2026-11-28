@@ -1042,7 +1042,7 @@ namespace xskeleton_editor
                 if (Chk == "1" && b >= 0) { m_JCheckT = 0; m_JCheckBone = b; }
                 {   // the console's drag (Pull) and the skin's alignment (SkinCheck): what the mouse does, measurable (Tomas 2026-11-28)
                     std::string Pull, SkinC, Plant; GetArg(Cmd.m_Parser, Cmd.m_hPull, Pull); GetArg(Cmd.m_Parser, Cmd.m_hSkinCheck, SkinC); GetArg(Cmd.m_Parser, Cmd.m_hH, Plant);
-                    if (!Plant.empty()) { m_bPlantFeet = Plant == "1"; m_bPullResolve = m_bPullHeld; Said = m_bPlantFeet ? (PullFeet().empty() ? "Feet planted: no legs found (by name or shape) - the pull keeps to its chain" : "Feet planted") : "Feet free"; }
+                    if (!Plant.empty()) Said = SetPlantFeet(Plant == "1");
                     if (!Pull.empty())
                     {
                         float d[3] = {};
@@ -1875,6 +1875,17 @@ namespace xskeleton_editor
             static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" };
             return std::format("{} pinned ({})", m_JNames[b], M[Mode & 3]);
         }
+        // Feet planted = both feet pinned where they are (one mechanism: pins - R181); unticking takes the feet's pins away
+        bool FeetPlanted(void) noexcept { const auto& F = PullFeet(); if (F.empty()) return false; for (const int f : F) if (std::none_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == f; })) return false; return true; }
+        std::string SetPlantFeet(bool bOn) noexcept
+        {
+            m_bPlantFeet = bOn;
+            const auto Feet = PullFeet();
+            if (Feet.empty()) return "Feet planted: no legs found (by name or shape)";
+            for (const int f : Feet) { if (bOn) { if (std::none_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == f; })) PinBone(f, 3); } else UnpinBone(f); }
+            m_bPullResolve = m_bPullHeld;
+            return bOn ? "Feet planted (both feet pinned)" : "Feet free";
+        }
         std::string UnpinBone(int b) noexcept
         {
             const auto n = std::erase_if(m_Pins, [&](const pull_pin& X) { return b < 0 || X.m_Bone == b; });
@@ -2006,11 +2017,10 @@ namespace xskeleton_editor
         {
             W.assign(m_JNames.size(), 0);
             auto Mark = [&](int a) { if (a >= 0 && a < int(W.size()) && m_JParents[a] >= 0) W[a] = 1; };
-            if ((m_bPlantFeet && !PullFeet().empty()) || !m_Pins.empty())
-            {   // the whole body: the pulled bone down to the root, each foot (planted) and each pinned bone up to the hips
+            if (!m_Pins.empty())
+            {   // the whole body: the pulled bone down to the root, each pinned bone (the planted feet are pins) up to the hips
                 PullFeet();
                 for (int a = m_PullBone; a >= 0; a = m_JParents[a]) Mark(a);
-                if (m_bPlantFeet) for (const int f : m_FeetCache) for (int a = f; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
                 for (const auto& Pn : m_Pins) for (int a = Pn.m_Bone; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
                 Mark(m_FeetHips);
                 return;
@@ -2047,13 +2057,6 @@ namespace xskeleton_editor
             std::vector<ik_task> Tk{ T }; body_ik_settings St;
             const int iTwist = bTwist ? 1 : -1;
             if (bTwist) Tk.push_back(Tw);
-            if (m_bPlantFeet && !PullFeet().empty())
-            {   // the feet held where the pull started (position and orientation, hard: the pins come first), the hips free to move
-                std::vector<xmath::fquat> Rb; std::vector<xmath::fvec3> Pb;
-                details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, Rb, Pb);
-                for (const int f : m_FeetCache) { ik_task P; P.m_Bone = f; P.m_bPosition = P.m_bOrientation = P.m_bHard = true; P.m_Position = Pb[f]; P.m_Orientation = Rb[f]; W[f] = 1; Tk.push_back(P); }
-                St.m_TranslateBone = m_FeetHips;
-            }
             for (const auto& Pn : m_Pins)
             {   // a pinned bone: hard, where it was pinned (the pulled bone's own pin gives way to the pull)
                 if (Pn.m_Bone == m_PullEff || Pn.m_Bone < 0 || Pn.m_Bone >= int(W.size())) continue;
@@ -2112,8 +2115,7 @@ namespace xskeleton_editor
             if (Rep.size() > std::size_t(1 + (iSwivel >= 0) + (iTwist >= 0)))
             {
                 float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) if (int(i) != iSwivel && int(i) != iTwist) Slide = std::max(Slide, Rep[i].m_PosMiss);
-                const char* pWhat = m_Pins.empty() ? "feet" : m_bPlantFeet ? "feet and pins" : "pins";
-                m_PullNote += Slide < 0.002f ? std::format("; {} held", pWhat) : std::format("; a {} slid {:.1f} cm", m_Pins.empty() ? "foot" : "pin", Slide * 100.0f);
+                m_PullNote += Slide < 0.002f ? std::string(FeetPlanted() && m_Pins.size() == PullFeet().size() ? "; feet held" : "; pins held") : std::format("; a pin slid {:.1f} cm", Slide * 100.0f);
             }
             m_AtLimit.clear();
             for (int j = int(W.size()) - 1; j >= 0; --j)
@@ -2148,7 +2150,7 @@ namespace xskeleton_editor
                 return S;
             }
             if (R.m_Reasons & ik_reason::REACH)  return "beyond reach of the chain";
-            if (R.m_Reasons & ik_reason::LOCKED) return m_bPlantFeet && !m_FeetCache.empty() ? "the planted feet hold the body" : "the chain is 3 bones: the rest of the body is held";
+            if (R.m_Reasons & ik_reason::LOCKED) return !m_Pins.empty() ? "the pins (planted feet included) hold the body" : "the chain is 3 bones: the rest of the body is held";
             if (R.m_Reasons & ik_reason::BUDGET) return "the solver ran out of iterations";
             return "missed";
         }
@@ -3275,7 +3277,7 @@ namespace xskeleton_editor
                 for (std::size_t i = 0; i < Att.size(); ++i) { auto& R = C.m_Attention[i]; R.m_Label = m_JNames[Att[i].m_Bone]; R.m_Detail = Att[i].m_Why; R.m_Bone = Att[i].m_Bone; R.m_bHasB = Att[i].m_bFrame; }
             }
             // the test
-            C.m_Test.m_bFeetPlanted = m_bPlantFeet; C.m_Test.m_DragAlong = static_cast<cp_drag>(m_PullAxis); C.m_Test.m_PinMode = static_cast<cp_pin>(m_PinMode);
+            C.m_Test.m_bFeetPlanted = FeetPlanted();      // (the feet pinned: unpinning a foot by hand unticks it) C.m_Test.m_DragAlong = static_cast<cp_drag>(m_PullAxis); C.m_Test.m_PinMode = static_cast<cp_pin>(m_PinMode);
             C.m_Test.m_Result = !m_bTestPose ? std::string("(no test pose: drag the orange handle)") : m_PullNote.empty() ? std::string("test pose, not saved") : m_PullNote + (m_bPullHeld ? "  (held: change a limit and it solves again)" : "");
             C.m_Test.m_Pins.resize(m_Pins.size());
             for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = C.m_Test.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
@@ -3339,7 +3341,7 @@ namespace xskeleton_editor
             }
             // the test
             auto& T = C.m_Test;
-            if (T.m_bFeetPlanted != m_bPlantFeet) { m_bPlantFeet = T.m_bFeetPlanted; m_bPullResolve = m_bPullHeld; }
+            if (T.m_bFeetPlanted != FeetPlanted()) m_JointMsg = SetPlantFeet(T.m_bFeetPlanted);
             m_PullAxis = int(T.m_DragAlong); m_PinMode = int(T.m_PinMode);
             if (std::exchange(T.m_bPin, false))
             {
@@ -3592,7 +3594,7 @@ namespace xskeleton_editor
             }
             if (ImGui::CollapsingHeader("Test (drag the orange handle; its ring twists)###test", ImGuiTreeNodeFlags_DefaultOpen))
             {
-            if (ImGui::Checkbox("Feet planted", &m_bPlantFeet)) m_bPullResolve = m_bPullHeld;
+            if (bool bF = FeetPlanted(); ImGui::Checkbox("Feet planted", &bF)) m_JointMsg = SetPlantFeet(bF);
             {
                 static constexpr const char* Axes[] = { "Free", "X", "Y", "Z" };
                 ImGui::SameLine(); ImGui::SetNextItemWidth(80);
