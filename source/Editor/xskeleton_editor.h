@@ -422,6 +422,7 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hI = m_Parser.addOption("PullTwist", "degrees: the pull handle's twist about the limb (its ring; the hand joins the chain, the rest flows up); 0: position only", false, 1);
                     m_hH = m_Parser.addOption("PlantFeet", "1: a pull moves the whole body with both feet held where they are (hips free); 0: the pulled bone and two above it", false, 1);
                     break;
                 case kind::set:
@@ -589,6 +590,8 @@ namespace xskeleton_editor
         bool                                                    m_bPulling = false, m_bPullHover = false;
         bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
         bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
+        float                                                   m_PullTwist = 0;            // the pull handle's twist about the limb (radians; 0: position only) - its ring (Tomas 2026-11-28: "the IK handle has no concept of twisting")
+        bool                                                    m_bTwisting = false, m_bTwistHover = false; float m_TwistLastA = 0;
         std::vector<int>                                        m_FeetCache; int m_FeetHips = -1; std::size_t m_FeetFor = 0;     // (the feet found for this skeleton: PullFeet)
         xgeom_skin_editor::skin_under                           m_SkinUnder;
         xrsc::geom_skin                                         m_SkinRef;      // (the PreviewSkin being drawn)
@@ -987,7 +990,7 @@ namespace xskeleton_editor
             {
                 std::string On, Reset; GetArg(Cmd.m_Parser, Cmd.m_hA, On); GetArg(Cmd.m_Parser, Cmd.m_hB, Reset);
                 if (!On.empty()) { m_bJointsMode = On == "1" || On == "true"; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
-                if (Reset == "1" || Reset == "true") { m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
+                if (Reset == "1" || Reset == "true") { m_PullTwist = 0; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
                 const int b = SelectedJoint();
                 std::string Filter, Inc, Fr, FrA, Chk, Asym, Said;
                 GetArg(Cmd.m_Parser, Cmd.m_hC, Filter); GetArg(Cmd.m_Parser, Cmd.m_hD, Inc); GetArg(Cmd.m_Parser, Cmd.m_hE, Fr); GetArg(Cmd.m_Parser, Cmd.m_hF, FrA); GetArg(Cmd.m_Parser, Cmd.m_hG, Chk); GetArg(Cmd.m_Parser, Cmd.m_hMirror, Asym);
@@ -1026,6 +1029,19 @@ namespace xskeleton_editor
                             const float S = ViewScale();
                             m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
                             m_PullPlane = m_PullTargetView = BeginPullBase(S) + xmath::fvec3(d[0], d[1], d[2]) * S;      // (from the hand where the pull starts)
+                            SolvePull(S); m_bPullHeld = true;
+                            Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
+                        }
+                    }
+                    std::string Tw; GetArg(Cmd.m_Parser, Cmd.m_hI, Tw);
+                    if (!Tw.empty())
+                    {
+                        if (b < 0 || (!m_bPullHeld && ((m_PullEff = FirstChild(b)) < 0 || m_PullEff >= int(m_FrozenView.size())))) Said = "PullTwist: select a joint with a child (and let the view draw)";
+                        else
+                        {
+                            const float S = ViewScale();
+                            if (!m_bPullHeld) { m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_PullPlane = m_PullTargetView = BeginPullBase(S); }
+                            m_PullTwist = std::strtof(Tw.c_str(), nullptr) * 0.017453293f;
                             SolvePull(S); m_bPullHeld = true;
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                         }
@@ -1532,7 +1548,7 @@ namespace xskeleton_editor
             if (bGizmo) ImGui::Dummy(Avail);
             else        ImGui::InvisibleButton("##SkeletonViewport", Avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
             const bool bHovered = ImGui::IsItemHovered() && !bGizmo;
-            if (!xeditor::transform_gizmo::Dragging() && !m_bPulling && !(m_bJointsMode && (m_bPullHover || m_JHandleHover >= 0 || m_JDrag >= 0)))
+            if (!xeditor::transform_gizmo::Dragging() && !m_bPulling && !m_bTwisting && !(m_bJointsMode && (m_bPullHover || m_bTwistHover || m_JHandleHover >= 0 || m_JDrag >= 0)))
             {
                 xeditor::PreviewGestures();
                 m_Scene.HandleInput();
@@ -1590,6 +1606,7 @@ namespace xskeleton_editor
                 m_iHovered = iHit;
                 if (m_bJointsMode && m_JHandleHover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartHandleDrag(Mouse);   // a limit handle wins
                 else if (m_bJointsMode && m_bPullHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartPull();     // the handle wins over a pick
+                else if (m_bJointsMode && m_bTwistHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartTwist(Mouse);     // its twist ring
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     if (iHit != -1) Select(iHit, ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift);
@@ -1721,7 +1738,7 @@ namespace xskeleton_editor
             const int b = SelectedJoint();
             if (b < 0 || m_PullEff < 0) return;
             m_bPulling  = true;
-            if (!m_bPullHeld) m_PullBone = b;      // (a held pull keeps its chain: the joint selected now is the one being fixed, not the one pulled)
+            if (!m_bPullHeld) { m_PullBone = b; m_PullTwist = 0; }      // (a held pull keeps its chain and its twist: the joint selected now is the one being fixed, not the one pulled)
             // Include this pose: only that joint's limit is lifted, every other joint keeps its own
             if (m_bJInclude && m_JIncludeBone >= 0 && m_JIncludeBone < int(m_JointRes.m_Limits.size()))
             {
@@ -1733,6 +1750,13 @@ namespace xskeleton_editor
             }
             else m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
             m_PullPlane = m_PullTargetView = BeginPullBase(ViewScale());     // a pull solves from the pose it started on (and from its last result, kept only when as good: SolvePull)
+        }
+
+        // the twist ring's grab: a pull is held from the hand where it is (no move), then the ring turns it about the limb
+        void StartTwist(const ImVec2& Mouse) noexcept
+        {
+            if (!m_bPullHeld) { StartPull(); m_bPulling = false; m_bPullHeld = true; }
+            m_bTwisting = true; m_TwistLastA = std::atan2(Mouse.y - m_HandleScreen.y, Mouse.x - m_HandleScreen.x);
         }
 
         // The pose a pull starts from: the test pose (else the rest) with the chain's joints that are outside their limits put on them - Lilly's
@@ -1798,6 +1822,15 @@ namespace xskeleton_editor
             ik_task T; T.m_Bone = m_PullEff; T.m_bPosition = true;
             T.m_Position = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / std::max(Scale, 1e-6f));
             std::vector<std::uint8_t> W; PullWritable(W);
+            if (std::abs(m_PullTwist) > 1e-4f && m_JParents[m_PullEff] >= 0)
+            {   // the twist: the effector's start rotation turned about the limb (its parent bone's axis) - the effector joins the chain, its own limit
+                // takes what it can and the rest flows up (forearm, upper arm twist)
+                std::vector<xmath::fquat> Rb; std::vector<xmath::fvec3> Pb;
+                details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, Rb, Pb);
+                const auto Ax = (Pb[m_PullEff] - Pb[m_JParents[m_PullEff]]).NormalizeSafeCopy();
+                T.m_bOrientation = true; T.m_Orientation = (details::AxisAngle(Ax, m_PullTwist) * Rb[m_PullEff]).NormalizeCopy();
+                W[m_PullEff] = 1;
+            }
             std::vector<ik_task> Tk{ T }; body_ik_settings St;
             if (m_bPlantFeet && !PullFeet().empty())
             {   // the feet held where the pull started (position and orientation, hard: the pins come first), the hips free to move
@@ -1811,6 +1844,7 @@ namespace xskeleton_editor
             m_PullRep = Rep[0];
             m_bTestPose = true;
             m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
+            if (T.m_bOrientation) m_PullNote += m_PullRep.m_AngMiss < 0.0175f ? std::format("; twist {:.0f} deg", m_PullTwist * 57.29578f) : std::format("; twist {:.0f} deg, {:.0f} deg short", m_PullTwist * 57.29578f, m_PullRep.m_AngMiss * 57.29578f);
             if (Rep.size() > 1)
             {
                 float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) Slide = std::max(Slide, Rep[i].m_PosMiss);
@@ -2529,7 +2563,7 @@ namespace xskeleton_editor
                 }
             }
 
-            m_bPullHover = false; m_JHandleHover = -1; m_JHandles.clear();
+            m_bPullHover = m_bTwistHover = false; m_JHandleHover = -1; m_JHandles.clear();
             if (b < 0) { m_PullEff = -1; return; }
             const auto  Local = LocalOf(b);
             const bool  bReviewed = Reviewed(b);
@@ -2598,10 +2632,48 @@ namespace xskeleton_editor
                     const float dx = Mouse.x - S.x, dy = Mouse.y - S.y;
                     const bool bHot = m_JDrag == k || (m_JDrag < 0 && dx * dx + dy * dy < 64.0f);
                     if (bHot && m_JDrag < 0) m_JHandleHover = k;
-                    const float R = bHot ? 6.0f : 4.5f;
-                    if (k == JH_CENTRE) pDraw->AddRectFilled(ImVec2(S.x - R, S.y - R), ImVec2(S.x + R, S.y + R), bHot ? IM_COL32(255, 255, 255, 255) : IM_COL32(240, 240, 240, 220));
-                    else pDraw->AddCircleFilled(S, R, bHot ? IM_COL32(255, 255, 255, 255) : IM_COL32(240, 240, 240, 220));
-                    pDraw->AddCircle(S, R, IM_COL32(20, 20, 20, 255), 0, 1.5f);
+                    // each handle in the colour and shape of what it edits (Tomas 2026-11-28: "they all look the same"): the cone's radii blue
+                    // (y a circle, z a diamond, an arrow out of the cone), its centre a blue square with a cross, the twist ends green triangles on
+                    // the green disk, the hinge ends orange bars, the relaxed arrow's tip a cyan diamond; a short word beside each
+                    const float R = bHot ? 7.0f : 5.5f;
+                    const ImU32 Dk = IM_COL32(20, 20, 20, 255);
+                    const ImU32 Col = k <= JH_CENTRE ? IM_COL32(90, 150, 255, 255) : k <= JH_TW_HI ? IM_COL32(120, 230, 140, 255) : k <= JH_H_MAX ? IM_COL32(255, 170, 60, 255) : IM_COL32(40, 240, 255, 255);
+                    const ImU32 Fill = bHot ? IM_COL32(255, 255, 255, 255) : Col;
+                    const char* pWord = nullptr;
+                    ImVec2 Cs; const bool bCs = ProjectView(HandlePoint(K, L, JH_CENTRE), Min, Size, Cs);
+                    auto Diamond = [&](float r) { const ImVec2 Q[4] = { ImVec2(S.x, S.y - r), ImVec2(S.x + r, S.y), ImVec2(S.x, S.y + r), ImVec2(S.x - r, S.y) }; pDraw->AddConvexPolyFilled(Q, 4, Fill); pDraw->AddPolyline(Q, 4, Dk, ImDrawFlags_Closed, 1.5f); };
+                    switch (k)
+                    {
+                    case JH_RY_P: case JH_RY_N: case JH_RZ_P: case JH_RZ_N:
+                        if (k <= JH_RY_N) { pDraw->AddCircleFilled(S, R, Fill); pDraw->AddCircle(S, R, Dk, 0, 1.5f); pWord = "swing y"; }
+                        else { Diamond(R * 1.25f); pWord = "swing z"; }
+                        if (bCs)        // an arrow out of the cone: drag outward to widen
+                        {
+                            float ax = S.x - Cs.x, ay = S.y - Cs.y; const float l = std::sqrt(ax * ax + ay * ay);
+                            if (l > 4.0f) { ax /= l; ay /= l; const ImVec2 T0(S.x + ax * (R + 3), S.y + ay * (R + 3)), T1(S.x + ax * (R + 13), S.y + ay * (R + 13));
+                                pDraw->AddLine(T0, T1, Col, 2.0f); pDraw->AddTriangleFilled(ImVec2(T1.x + ax * 6, T1.y + ay * 6), ImVec2(T1.x - ay * 4, T1.y + ax * 4), ImVec2(T1.x + ay * 4, T1.y - ax * 4), Col); }
+                        }
+                        break;
+                    case JH_CENTRE:
+                        pDraw->AddRectFilled(ImVec2(S.x - R, S.y - R), ImVec2(S.x + R, S.y + R), Fill); pDraw->AddRect(ImVec2(S.x - R, S.y - R), ImVec2(S.x + R, S.y + R), Dk, 0, 0, 1.5f);
+                        pDraw->AddLine(ImVec2(S.x - R + 2, S.y), ImVec2(S.x + R - 2, S.y), Dk, 1.5f); pDraw->AddLine(ImVec2(S.x, S.y - R + 2), ImVec2(S.x, S.y + R - 2), Dk, 1.5f);
+                        pWord = "cone centre"; break;
+                    case JH_TW_LO: case JH_TW_HI:
+                    {   // a triangle pointing away from the other end (along the arc, out of the range)
+                        ImVec2 O; const bool bO = ProjectView(HandlePoint(K, L, k == JH_TW_LO ? JH_TW_HI : JH_TW_LO), Min, Size, O);
+                        float ax = bO ? S.x - O.x : 1.0f, ay = bO ? S.y - O.y : 0.0f; const float l = std::max(std::sqrt(ax * ax + ay * ay), 1e-3f); ax /= l; ay /= l;
+                        const float r = R * 1.4f;
+                        const ImVec2 A(S.x + ax * r, S.y + ay * r), B(S.x - ax * r * 0.6f - ay * r, S.y - ay * r * 0.6f + ax * r), C(S.x - ax * r * 0.6f + ay * r, S.y - ay * r * 0.6f - ax * r);
+                        pDraw->AddTriangleFilled(A, B, C, Fill); pDraw->AddTriangle(A, B, C, Dk, 1.5f);
+                        pWord = k == JH_TW_LO ? "twist -" : "twist +"; break;
+                    }
+                    case JH_H_MIN: case JH_H_MAX:
+                        pDraw->AddRectFilled(ImVec2(S.x - R * 0.5f, S.y - R * 1.4f), ImVec2(S.x + R * 0.5f, S.y + R * 1.4f), Fill); pDraw->AddRect(ImVec2(S.x - R * 0.5f, S.y - R * 1.4f), ImVec2(S.x + R * 0.5f, S.y + R * 1.4f), Dk, 0, 0, 1.5f);
+                        pWord = k == JH_H_MIN ? "hinge min" : "hinge max"; break;
+                    default:
+                        Diamond(R * 1.3f); break;       // (the relaxed arrow is named at its head already)
+                    }
+                    if (pWord && !bHot) pDraw->AddText(ImVec2(S.x + 9, S.y + 4), Col, pWord);
                     if (bHot && m_JDrag < 0) Text(ImVec2(S.x + 10, S.y - 18), IM_COL32(255, 255, 255, 255), std::format("{}{}", JHName(k), k <= JH_RZ_N ? " (Shift: both)" : ""));
                 }
 
@@ -2668,7 +2740,38 @@ namespace xskeleton_editor
             handles::Draw(*pDraw, Hs, handles::kind::pull, m_bPullHover, m_bPulling);       // the same handle as the animation editor's Pose tool
             pDraw->AddCircle(Hs, 15.0f, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Hs, 15.0f, IM_COL32(255, 150, 40, 255), 0, 3.0f);      // (a ring around it: easy to find - Tomas 2026-11-28)
             for (int q = 0; q < 4; ++q) { const float a = q * 1.5707963f; const ImVec2 D(std::cos(a), std::sin(a)); pDraw->AddLine(ImVec2(Hs.x + D.x * 18, Hs.y + D.y * 18), ImVec2(Hs.x + D.x * 25, Hs.y + D.y * 25), IM_COL32(255, 150, 40, 255), 3.0f); }
-            { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 27, Hs.y - 7), IM_COL32(255, 170, 60, 255), pT); }
+            { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 42, Hs.y - 16), IM_COL32(255, 170, 60, 255), pT); }
+
+            // the twist ring around the pull handle (magenta): drag it round to twist the hand about the limb; double-click: no twist
+            {
+                constexpr float TR = 34.0f;
+                const float dx = Mouse.x - Hs.x, dy = Mouse.y - Hs.y, d = std::sqrt(dx * dx + dy * dy);
+                m_bTwistHover = !m_bPulling && !m_bTwisting && !m_bPullHover && m_JHandleHover < 0 && m_JDrag < 0 && std::abs(d - TR) < 6.0f;
+                const int   pe = m_JParents[c];
+                const auto  Cam = m_Scene.m_View.getPosition();
+                const float Facing = pe >= 0 && (m_Scaled[c].m_Position - m_Scaled[pe].m_Position).Dot(Cam - m_Scaled[c].m_Position) > 0 ? -1.0f : 1.0f;     // (the limb toward the camera: a twist turns the other way on screen)
+                const bool  bHot = m_bTwistHover || m_bTwisting;
+                const ImU32 Mg = IM_COL32(230, 110, 255, 255);
+                pDraw->AddCircle(Hs, TR, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Hs, TR, Mg, 0, bHot ? 3.5f : 2.0f);
+                const float A = -1.5707963f + m_PullTwist * Facing;       // the knob: the twist asked for (0 at the top)
+                const ImVec2 Kn(Hs.x + std::cos(A) * TR, Hs.y + std::sin(A) * TR);
+                pDraw->AddCircleFilled(Kn, bHot ? 7.0f : 5.5f, Mg); pDraw->AddCircle(Kn, bHot ? 7.0f : 5.5f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
+                pDraw->AddText(ImVec2(Hs.x + 42, Hs.y + 2), Mg, std::abs(m_PullTwist) > 1e-4f ? std::format("twist {:.0f} deg", m_PullTwist * 57.29578f).c_str() : "twist");
+                if (m_bTwistHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag round: twist the hand about the limb\ndouble-click: no twist");
+                if (m_bTwistHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bPullHeld) { m_PullTwist = 0; m_bTwisting = false; SolvePull(Scale); }
+                if (m_bTwisting)
+                {
+                    if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                    {
+                        const float a = std::atan2(dy, dx);
+                        float da = a - m_TwistLastA; if (da > 3.14159265f) da -= 6.2831853f; else if (da < -3.14159265f) da += 6.2831853f;
+                        m_TwistLastA = a;
+                        m_PullTwist = std::clamp(m_PullTwist + da * Facing, -6.2831853f, 6.2831853f);
+                        if (std::abs(da) > 1e-5f) SolvePull(Scale);
+                    }
+                    else { m_bTwisting = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); }
+                }
+            }
 
             if (m_bPulling)
             {
@@ -2692,7 +2795,8 @@ namespace xskeleton_editor
                 {
                     pDraw->AddCircle(G, 9.0f, IM_COL32(255, 255, 255, 200), 0, 2.0f);                // the target asked for (a ghost)
                     if (m_PullRep.m_Status != ik_status::REACHED) pDraw->AddLine(Hs, G, IM_COL32(255, 80, 60, 220), 1.5f);   // the gap
-                    Text(ImVec2(G.x + 12, G.y - 8), m_PullRep.m_Status == ik_status::REACHED ? IM_COL32(150, 255, 150, 255) : IM_COL32(255, 160, 140, 255), m_PullNote);
+                    const bool bOnHandle = (G.x - Hs.x) * (G.x - Hs.x) + (G.y - Hs.y) * (G.y - Hs.y) < 60.0f * 60.0f;      // (below the twist ring, never over its words)
+                    Text(bOnHandle ? ImVec2(Hs.x - 40, Hs.y + 42) : ImVec2(G.x + 12, G.y - 8), m_PullRep.m_Status == ik_status::REACHED ? IM_COL32(150, 255, 150, 255) : IM_COL32(255, 160, 140, 255), m_PullNote);
                 }
             }
         }
