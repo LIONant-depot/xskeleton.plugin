@@ -18,6 +18,7 @@
 #include "plugins/xskeleton.plugin/source/Editor/xskeleton_thumbnail.h"
 #include "plugins/xskeleton.plugin/source/xskeleton_descriptor.h"
 #include "plugins/xskeleton.plugin/source/xskeleton_joints.h"
+#include "dependencies/xAnimation/source/retarget/xanimation_skeleton_family.h"
 #include "plugins/xskeleton.plugin/source/Editor/xskeleton_posing_handles.h"
 #include "plugins/xskeleton.plugin/source/xskeleton_joint_evidence.h"
 #include <filesystem>
@@ -89,6 +90,24 @@ namespace xskeleton_editor
         )
     };
     XPROPERTY_REG(view_settings)
+
+    // What the skeleton is ready for (TS1): the family template Auto picked, with its evidence, and one line per operation. Read only:
+    // templates suggest, the existing systems execute (nothing here changes the skeleton).
+    struct setup_status
+    {
+        std::string m_Template, m_Evidence, m_Body, m_Fingers, m_Mirror, m_Review, m_RootMotion;
+        XPROPERTY_DEF
+        ( "SkeletonSetup", setup_status
+        , obj_member<"Template",   &setup_status::m_Template,   member_flags<flags::SHOW_READONLY>, member_help<"The family Auto recognised (Generic: none matched - the general mapper alone, a normal answer)">>
+        , obj_member<"Evidence",   &setup_status::m_Evidence,   member_flags<flags::SHOW_READONLY>, member_help<"What made Auto pick it (or why each family was rejected)">>
+        , obj_member<"Body",       &setup_status::m_Body,       member_flags<flags::SHOW_READONLY>, member_help<"Body retarget: every required role found (hips, spine, head, arms, legs)">>
+        , obj_member<"Fingers",    &setup_status::m_Fingers,    member_flags<flags::SHOW_READONLY>, member_help<"Finger retarget: the 30 finger joints">>
+        , obj_member<"Mirror",     &setup_status::m_Mirror,     member_flags<flags::SHOW_READONLY>, member_help<"Mirroring: every sided role has its partner">>
+        , obj_member<"Review",     &setup_status::m_Review,     member_flags<flags::SHOW_READONLY>, member_help<"Axes to check: a knee or elbow straight at rest does not say which way it bends">>
+        , obj_member<"RootMotion", &setup_status::m_RootMotion, member_flags<flags::SHOW_READONLY>, member_help<"The motion carrier is a candidate until a clip confirms it - never decided by a name">>
+        )
+    };
+    XPROPERTY_REG(setup_status)
 
     //--------------------------------------------------------------------------------------------
     // Edits of what the compiler does with bones. A bone is named by its raw import name; several are given one per line. Every one snapshots
@@ -519,6 +538,8 @@ namespace xskeleton_editor
         view_settings                                           m_Settings;
         xeditor::inspector_panel                                m_SettingsInspector{ "Skeleton View" };
         xeditor::inspector_panel                                m_ConstraintsInspector{ "Constraints" };
+        xeditor::inspector_panel                                m_SetupInspector{ "Skeleton Setup" };
+        setup_status                                            m_Setup;
         constraints_props                                       m_CProps;                   // (filled each frame, drawn by the inspector, read back: SyncConstraints / ApplyConstraints)
         bool                                                    m_bCPCommitted = false;     // (no field is being edited: edits are applied when they end, not while dragging)
 
@@ -679,6 +700,7 @@ namespace xskeleton_editor
         {
             m_SettingsInspector.BindObject(*xproperty::getObjectByType<view_settings>(), &m_Settings);
             m_ConstraintsInspector.BindObject(*xproperty::getObjectByType<constraints_props>(), &m_CProps);
+            m_SetupInspector.BindObject(*xproperty::getObjectByType<setup_status>(), &m_Setup);
             m_bLastNormalize = m_Settings.m_bNormalizeSize;
 
             AddPanel("Skeleton View",      dock::left,   [this] { m_SettingsInspector.Show(); });
@@ -825,7 +847,21 @@ namespace xskeleton_editor
             // frame: the motion glyph turns it with the bone (bone_world::m_FacingLocal)
             {
                 std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp; float Fd = 0;
-                if (JointRig(Nm, Pa, Rp) && Rp.count() == int(Bones.size())) { std::vector<std::string_view> Vw(Nm.begin(), Nm.end()); Fd = xanimation::MeasureFacingDeg(xanimation::skeleton_view{ Pa }, Vw, Rp) * xskeleton_joints::deg_v; }
+                m_Setup = {};
+                if (JointRig(Nm, Pa, Rp) && Rp.count() == int(Bones.size()))
+                {
+                    std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
+                    Fd = xanimation::MeasureFacingDeg(xanimation::skeleton_view{ Pa }, Vw, Rp) * xskeleton_joints::deg_v;
+                    const auto Ready = xanimation::ReadinessOf(xanimation::skeleton_view{ Pa }, Vw, Rp);
+                    m_Setup.m_Template = "Auto: " + Ready.m_Family.m_Family;
+                    for (const auto& W : Ready.m_Family.m_Why) m_Setup.m_Evidence += (m_Setup.m_Evidence.empty() ? "" : "; ") + W;
+                    for (const auto& L : Ready.m_Lines)
+                    {
+                        if (L.starts_with("Body")) m_Setup.m_Body = L; else if (L.starts_with("Finger")) m_Setup.m_Fingers = L; else if (L.starts_with("Mirror")) m_Setup.m_Mirror = L;
+                        else if (L.starts_with("Root motion")) m_Setup.m_RootMotion = L; else m_Setup.m_Review += (m_Setup.m_Review.empty() ? "" : "; ") + L;
+                    }
+                    if (m_Setup.m_Review.empty()) m_Setup.m_Review = "nothing to review";
+                }
                 const xmath::fvec3 Fw(std::sin(Fd), 0, std::cos(Fd));
                 for (std::size_t i = 0; i < Bones.size(); ++i)
                 {
@@ -1589,6 +1625,7 @@ namespace xskeleton_editor
             if (!pSkeleton) { ImGui::TextWrapped("%s", m_ErrorMessage.empty() ? "Nothing to show." : m_ErrorMessage.c_str()); return; }
             if (m_Details.m_RootBone.m_Name.empty()) { ImGui::TextDisabled("No bone information yet: compile the skeleton."); return; }
 
+            m_SetupInspector.Show();
             ImGui::Text("%d bones", int(pSkeleton->getBones().size()));
             const int iLayer = pDesc->findMaskGroup(m_Settings.m_ActiveLayer);
             if (ImGui::BeginCombo("Layer", m_Settings.m_ActiveLayer.empty() ? "None" : m_Settings.m_ActiveLayer.c_str()))
