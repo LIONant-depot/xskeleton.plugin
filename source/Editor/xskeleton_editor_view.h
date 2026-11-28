@@ -1040,6 +1040,9 @@ namespace xskeleton_editor
             {
             case xskeleton::intent::MOTION:
             {
+                // (every face below was wound facing down and in: culled from above, seen from below - QuadUp/TriUp reverse the winding)
+                const auto QuadUp = [&](const xmath::fvec3& A, const xmath::fvec3& B, const xmath::fvec3& D, const xmath::fvec3& E) { Quad(A, E, D, B); };
+                const auto TriUp  = [&](const xmath::fvec3& A, const xmath::fvec3& B, const xmath::fvec3& D) { Tri(A, D, B); };
                 // A thick ring lying on the ground and a flat arrow on it, along the character's forward flattened onto the ground (Y up)
                 const xmath::fvec3 Up(0, 1, 0), Fm = MotionForward(World[i], R, F, U);
                 xmath::fvec3 Fg = Fm - Up * Fm.Dot(Up); if (Fg.Length() < 1e-4f) Fg = xmath::fvec3(0, 0, 1); Fg.Normalize();
@@ -1049,17 +1052,18 @@ namespace xskeleton_editor
                 {
                     const float a0 = k * Step * 0.5f, a1 = (k + 1) * Step * 0.5f;
                     const xmath::fvec3 i0 = P + Dir(a0, Fg, Sg) * r0, i1 = P + Dir(a1, Fg, Sg) * r0, o0 = P + Dir(a0, Fg, Sg) * r1, o1 = P + Dir(a1, Fg, Sg) * r1;
-                    Quad(i0 + Up * h, i1 + Up * h, o1 + Up * h, o0 + Up * h);           // top (wound like the walls and the arrow: it read inside out)
-                    Quad(o0, o0 + Up * h, o1 + Up * h, o1);                               // outer wall
-                    Quad(i0, i1, i1 + Up * h, i0 + Up * h);                               // inner wall
+                    QuadUp(i0 + Up * h, i1 + Up * h, o1 + Up * h, o0 + Up * h);           // top
+                    QuadUp(i0, o0, o1, i1);                                                 // bottom (seen from below)
+                    QuadUp(o0, o0 + Up * h, o1 + Up * h, o1);                               // outer wall
+                    QuadUp(i0, i1, i1 + Up * h, i0 + Up * h);                               // inner wall
                 }
                 // the arrow: a flat shaft and a flat head, a slab of height h
                 const float w = S * 0.22f, L = S * 2.6f, hl = S * 0.8f, hw = S * 0.6f;
                 const xmath::fvec3 a = P - Sg * w, b = P + Sg * w, c = P + Fg * (L - hl) + Sg * w, d = P + Fg * (L - hl) - Sg * w;
-                Quad(a + Up * h, b + Up * h, c + Up * h, d + Up * h);
+                QuadUp(a + Up * h, b + Up * h, c + Up * h, d + Up * h); QuadUp(a, d, c, b);
                 const xmath::fvec3 t = P + Fg * L, l = P + Fg * (L - hl) - Sg * hw, rr = P + Fg * (L - hl) + Sg * hw;
-                Tri(l + Up * h, rr + Up * h, t + Up * h);
-                Quad(l, rr, rr + Up * h, l + Up * h); Quad(rr, t, t + Up * h, rr + Up * h); Quad(t, l, l + Up * h, t + Up * h);
+                TriUp(l + Up * h, rr + Up * h, t + Up * h); TriUp(l, t, rr);
+                QuadUp(l, rr, rr + Up * h, l + Up * h); QuadUp(rr, t, t + Up * h, rr + Up * h); QuadUp(t, l, l + Up * h, t + Up * h);
                 break;
             }
             case xskeleton::intent::FACING:
