@@ -456,7 +456,28 @@ namespace xskeleton_compiler
                             std::size_t k = 0; while (k < Common.size() && k < Path.size() && Common[k] == Path[k]) ++k;
                             Common.resize(k);
                         }
-                        for (int b : Common) Keep[b] = 1;
+                        // the chain starts at its motion bone when it has one (a bone with the Motion intent: `Root`, `c_traj`...): the unmoving nodes above it
+                        // (a DCC's armature object, scene scaffolding) fold away - else the compiled skeleton's top bone is a node that never moves and root
+                        // motion (taken from the top bone) reads 0 (the UnrealNamingFixture and the xLION Humanoid, exported from Blender, 2026-11-28)
+                        std::size_t First = 0;
+                        {
+                            std::unordered_map<std::string, const xskeleton_desc::bone*> Ov2; xskeleton_desc::merge::CollectOverrides(m_Descriptor.m_RootBone, Ov2);
+                            for (std::size_t k = 0; k < Common.size(); ++k)
+                            {
+                                const auto& Nm = m_Skeleton.m_Bone[Common[k]].m_Name;
+                                const auto It = Ov2.find(Nm); const auto* pO = It == Ov2.end() ? nullptr : It->second;
+                                if (xskeleton_desc::ResolveIntent(pO ? pO->m_Intent : xskeleton_desc::bone_intent::AUTO, Nm) == xskeleton::intent::MOTION) { First = k; break; }
+                            }
+                        }
+                        for (std::size_t k = First; k < Common.size(); ++k) Keep[Common[k]] = 1;
+                        for (std::size_t k = 0; k < First; ++k)      // (the source root too: the motion bone becomes the top bone - the user's Keep still wins)
+                        {
+                            std::unordered_map<std::string, const xskeleton_desc::bone*> Ov3; xskeleton_desc::merge::CollectOverrides(m_Descriptor.m_RootBone, Ov3);
+                            const auto Io = Ov3.find(m_Skeleton.m_Bone[Common[k]].m_Name);
+                            if (Io != Ov3.end() && Io->second && (Io->second->m_bKeepBone || Io->second->m_bExpose)) continue;
+                            Keep[Common[k]] = 0; IsRig[Common[k]] = 1;
+                        }
+                        if (First) LogMessage(xresource_pipeline::msg_type::INFO, std::format("DropUnusedRig: the root chain starts at its motion bone {} ({} unmoving node(s) above it fold away)", m_Skeleton.m_Bone[Common[First]].m_Name, First));
                     }
                     std::vector<std::uint8_t> Drop(n, 0);
                     for (int i = 0; i < n; ++i) Drop[i] = IsRig[i] && !Keep[i];
