@@ -1060,7 +1060,7 @@ namespace xskeleton_editor
                 // the arrow: a flat shaft and a flat head, a slab of height h
                 const float w = S * 0.22f, L = S * 2.6f, hl = S * 0.8f, hw = S * 0.6f;
                 const xmath::fvec3 a = P - Sg * w, b = P + Sg * w, c = P + Fg * (L - hl) + Sg * w, d = P + Fg * (L - hl) - Sg * w;
-                QuadUp(a + Up * h, b + Up * h, c + Up * h, d + Up * h); QuadUp(a, d, c, b);
+                QuadUp(a + Up * h, b + Up * h, c + Up * h, d + Up * h); QuadUp(a, d, c, b); QuadUp(a, b, b + Up * h, a + Up * h); QuadUp(b, c, c + Up * h, b + Up * h); QuadUp(d, a, a + Up * h, d + Up * h);     // the shaft's back and sides
                 const xmath::fvec3 t = P + Fg * L, l = P + Fg * (L - hl) - Sg * hw, rr = P + Fg * (L - hl) + Sg * hw;
                 TriUp(l + Up * h, rr + Up * h, t + Up * h); TriUp(l, t, rr);
                 QuadUp(l, rr, rr + Up * h, l + Up * h); QuadUp(rr, t, t + Up * h, rr + Up * h); QuadUp(t, l, l + Up * h, t + Up * h);
