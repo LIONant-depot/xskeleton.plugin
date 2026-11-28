@@ -1100,7 +1100,7 @@ namespace xskeleton_editor
                         {
                             const float S = ViewScale();
                             if (!m_bPullHeld) { m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_PullPlane = m_PullTargetView = BeginPullBase(S); }
-                            m_PullTwist = std::strtof(Tw.c_str(), nullptr) * 0.017453293f;
+                            m_PullTwist = std::clamp(std::strtof(Tw.c_str(), nullptr), -175.0f, 175.0f) * 0.017453293f;
                             SolvePull(S); m_bPullHeld = true;
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                         }
@@ -1985,16 +1985,24 @@ namespace xskeleton_editor
             ik_task T; T.m_Bone = m_PullEff; T.m_bPosition = true;
             T.m_Position = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / std::max(Scale, 1e-6f));
             std::vector<std::uint8_t> W; PullWritable(W);
+            ik_task Tw; bool bTwist = false; xmath::fvec3 TwAx(1, 0, 0); xmath::fquat TwR0 = xmath::fquat::fromIdentity();
             if (std::abs(m_PullTwist) > 1e-4f && m_JParents[m_PullEff] >= 0)
             {   // the twist: the effector's start rotation turned about the limb (its parent bone's axis) - the effector joins the chain, its own limit
                 // takes what it can and the rest flows up (forearm, upper arm twist)
                 std::vector<xmath::fquat> Rb; std::vector<xmath::fvec3> Pb;
                 details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, Rb, Pb);
                 const auto Ax = (Pb[m_PullEff] - Pb[m_JParents[m_PullEff]]).NormalizeSafeCopy();
-                T.m_bOrientation = true; T.m_Orientation = (details::AxisAngle(Ax, m_PullTwist) * Rb[m_PullEff]).NormalizeCopy();
+                // a separate, soft rotation goal under a hard position: the hand stays where it is asked to be and the twist takes only what
+                // the limits leave (one goal mixing both gave the position away for the rotation past the limits: the arm swung wildly -
+                // a radian of rotation weighed as much as a body length of position)
+                Tw.m_Bone = m_PullEff; Tw.m_bOrientation = true; Tw.m_Orientation = (details::AxisAngle(Ax, m_PullTwist) * Rb[m_PullEff]).NormalizeCopy();
+                TwAx = Ax; TwR0 = Rb[m_PullEff];
+                T.m_bHard = true; bTwist = true;
                 W[m_PullEff] = 1;
             }
             std::vector<ik_task> Tk{ T }; body_ik_settings St;
+            const int iTwist = bTwist ? 1 : -1;
+            if (bTwist) Tk.push_back(Tw);
             if (m_bPlantFeet && !PullFeet().empty())
             {   // the feet held where the pull started (position and orientation, hard: the pins come first), the hips free to move
                 std::vector<xmath::fquat> Rb; std::vector<xmath::fvec3> Pb;
@@ -2018,11 +2026,36 @@ namespace xskeleton_editor
                 Tk[0].m_bHard = true;      // (the hand is a pin while the elbow swings: the elbow moves only in what the hand leaves free - a real swivel)
             }
             std::vector<ik_task_report> Rep(Tk.size());
-            m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, Tk, Rep, m_TestPose, St);     // (from the start pose and the last result, the better kept: no jumps between equally good poses)
+            if (!bTwist) m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, Tk, Rep, m_TestPose, St);     // (from the start pose and the last result, the better kept: no jumps between equally good poses)
+            else
+            {   // the twist in steps of at most 45 deg from where the hand is now: a target near the opposite side gave the solver no direction
+                // to turn (170 deg asked, nothing turned); each step starts from the last result, and it stops where the limits stop it
+                auto TwistNow = [&](const xanimation::pose& P)
+                {
+                    std::vector<xmath::fquat> Rc; std::vector<xmath::fvec3> Pc;
+                    details::WorldRP(skeleton_view{ m_JParents }, P, Rc, Pc);
+                    const auto D = (Rc[m_PullEff] * TwR0.ConjugateCopy()).NormalizeCopy();
+                    float a = 2.0f * std::atan2(xmath::fvec3(D.m_X, D.m_Y, D.m_Z).Dot(TwAx), D.m_W);
+                    if (a > 3.14159265f) a -= 6.2831853f; else if (a < -3.14159265f) a += 6.2831853f;
+                    return a;
+                };
+                float Now = TwistNow(m_TestPose.m_Rotation.size() == m_PullBase.m_Rotation.size() ? m_TestPose : m_PullBase);
+                for (int k = 0; k < 8; ++k)
+                {
+                    const float Step = std::clamp(m_PullTwist - Now, -0.785f, 0.785f);
+                    Tk[std::size_t(iTwist)].m_Orientation = (details::AxisAngle(TwAx, Now + Step) * TwR0).NormalizeCopy();
+                    m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, Tk, Rep, m_TestPose, St);
+                    const float After = TwistNow(m_TestPose);
+                    const bool bDone = std::abs(m_PullTwist - After) < 0.0175f, bStuck = std::abs(After - Now) < 0.0087f;
+                    Now = After;
+                    if (bDone || bStuck) break;
+                }
+                Rep[std::size_t(iTwist)].m_AngMiss = std::abs(m_PullTwist - Now);      // (against the twist asked, not the last step)
+            }
             m_PullRep = Rep[0];
             m_bTestPose = true;
             m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
-            if (T.m_bOrientation) m_PullNote += m_PullRep.m_AngMiss < 0.0175f ? std::format("; twist {:.0f} deg", m_PullTwist * 57.29578f) : std::format("; twist {:.0f} deg, {:.0f} deg short", m_PullTwist * 57.29578f, m_PullRep.m_AngMiss * 57.29578f);
+            if (bTwist) m_PullNote += Rep[1].m_AngMiss < 0.0175f ? std::format("; twist {:.0f} deg", m_PullTwist * 57.29578f) : std::format("; twist {:.0f} deg, {:.0f} deg short (the limits stop it)", m_PullTwist * 57.29578f, Rep[1].m_AngMiss * 57.29578f);
             if (iSwivel >= 0)
             {   // how far the elbow/knee actually swung (it moves on a circle about the limb's line; the limits may stop it)
                 std::vector<xmath::fquat> Ra; std::vector<xmath::fvec3> Pa, Pb0;
@@ -2032,9 +2065,9 @@ namespace xskeleton_editor
                 m_PullNote += Miss < 0.01f ? std::format("; elbow/knee swung {:.1f} cm, where asked", Moved * 100.0f)
                                            : std::format("; elbow/knee swung {:.1f} cm ({:.1f} cm from the mouse: it moves on a circle about the limb; the stops below say if a limit holds it)", Moved * 100.0f, Miss * 100.0f);
             }
-            if (Rep.size() > std::size_t(iSwivel >= 0 ? 2 : 1))
+            if (Rep.size() > std::size_t(1 + (iSwivel >= 0) + (iTwist >= 0)))
             {
-                float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) if (int(i) != iSwivel) Slide = std::max(Slide, Rep[i].m_PosMiss);
+                float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) if (int(i) != iSwivel && int(i) != iTwist) Slide = std::max(Slide, Rep[i].m_PosMiss);
                 const char* pWhat = m_Pins.empty() ? "feet" : m_bPlantFeet ? "feet and pins" : "pins";
                 m_PullNote += Slide < 0.002f ? std::format("; {} held", pWhat) : std::format("; a {} slid {:.1f} cm", m_Pins.empty() ? "foot" : "pin", Slide * 100.0f);
             }
@@ -2954,7 +2987,7 @@ namespace xskeleton_editor
                         const float a = std::atan2(dy, dx);
                         float da = a - m_TwistLastA; if (da > 3.14159265f) da -= 6.2831853f; else if (da < -3.14159265f) da += 6.2831853f;
                         m_TwistLastA = a;
-                        m_PullTwist = std::clamp(m_PullTwist + da * Facing, -6.2831853f, 6.2831853f);
+                        m_PullTwist = std::clamp(m_PullTwist + da * Facing, -3.054326f, 3.054326f);      // (+-175 deg: past 180 the same rotation is the other way round - the target flipped sides)
                         if (std::abs(da) > 1e-5f) SolvePull(Scale);
                     }
                     else { m_bTwisting = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); }
