@@ -2467,7 +2467,20 @@ namespace xskeleton_editor
             h0[0] = p[0]; h0[1] = p[1];
             const ImVec2 Target(m_JDragHandle0.x + Mouse.x - m_JDragMouse0.x, m_JDragHandle0.y + Mouse.y - m_JDragMouse0.y);
             auto Screen = [&](const float q[2], ImVec2& S) { return ProjectView(HandlePoint(K, WithParams(m_JDragStart, m_JDrag, bBoth, q), m_JDrag), Min, Size, S); };
-            for (int It = 0; It < 8; ++It)
+            if (m_JDrag == JH_ROLL)
+            {
+                constexpr float TwoPi = 6.2831853f;
+                auto Wrap = [&](float d) { while (d > 3.14159265f) d -= TwoPi; while (d < -3.14159265f) d += TwoPi; return d; };
+                ImVec2 Cs, K0, K1;
+                if (ProjectView(HandlePoint(K, m_JDragStart, JH_CENTRE), Min, Size, Cs))
+                {
+                    auto Ang = [&](const ImVec2& P) { return std::atan2(P.y - Cs.y, P.x - Cs.x); };
+                    const float q0[2] = { 0, 0 }, q1[2] = { 0.05f, 0 };
+                    const float Sign = Screen(q0, K0) && Screen(q1, K1) && Wrap(Ang(K1) - Ang(K0)) < 0 ? -1.0f : 1.0f;
+                    p[0] = Wrap(Ang(Mouse) - Ang(m_JDragMouse0)) * Sign;
+                }
+            }
+            for (int It = 0; It < 8 && m_JDrag != JH_ROLL; ++It)
             {
                 ImVec2 S; if (!Screen(p, S)) break;
                 const float ex = Target.x - S.x, ey = Target.y - S.y;
@@ -3084,7 +3097,20 @@ namespace xskeleton_editor
                     ImVec2 S; if (!ProjectView(HandlePoint(K, L, k), Min, Size, S)) continue;
                     m_JHandles.push_back({ k, S });
                     const float dx = Mouse.x - S.x, dy = Mouse.y - S.y;
-                    const bool bHot = m_JDrag == k || (m_JDrag < 0 && dx * dx + dy * dy < 64.0f);
+                    bool bNear = dx * dx + dy * dy < 64.0f;
+                    if (k == JH_ROLL && !bNear && m_JHandleHover < 0)      // the rotate ring: anywhere within 7 px of it
+                        for (int t = 0; t < 32 && !bNear; ++t)
+                        {
+                            const float a0 = t * 6.2831853f / 32, a1 = (t + 1) * 6.2831853f / 32, r = RollRing(L);
+                            ImVec2 Q0, Q1;
+                            if (!ProjectView(ConePoint(K, L.m_SwingCy + r * std::cos(a0), L.m_SwingCz + r * std::sin(a0)), Min, Size, Q0) || !ProjectView(ConePoint(K, L.m_SwingCy + r * std::cos(a1), L.m_SwingCz + r * std::sin(a1)), Min, Size, Q1)) continue;
+                            const float ex = Q1.x - Q0.x, ey = Q1.y - Q0.y, l2 = std::max(ex * ex + ey * ey, 1e-6f);
+                            const float u = std::clamp(((Mouse.x - Q0.x) * ex + (Mouse.y - Q0.y) * ey) / l2, 0.0f, 1.0f);
+                            const float fx = Q0.x + ex * u - Mouse.x, fy = Q0.y + ey * u - Mouse.y;
+                            bNear = fx * fx + fy * fy < 49.0f;
+                        }
+                    if (k == JH_ROLL && m_JHandleHover >= 0 && m_JDrag < 0) bNear = false;
+                    const bool bHot = m_JDrag == k || (m_JDrag < 0 && bNear);
                     if (bHot && m_JDrag < 0) m_JHandleHover = k;
                     // each handle in the colour and shape of what it edits (Tomas 2026-11-28: "they all look the same"): the cone's radii blue
                     // (y a circle, z a diamond, an arrow out of the cone), its centre a blue square with a cross, the twist ends green triangles on
@@ -3156,9 +3182,12 @@ namespace xskeleton_editor
                 {
                     float q0[2], q1[2];
                     const int n = HandleParams(m_JDragStart, m_JDrag, false, q0); HandleParams(m_JPreview, m_JDrag, false, q1);
-                    const bool bChanged = std::abs(q1[0] - q0[0]) > 1e-5f || (n == 2 && std::abs(q1[1] - q0[1]) > 1e-5f) || (m_JDragShift && std::abs(m_JPreview.m_SwingRz - m_JDragStart.m_SwingRz) > 1e-5f);
+                    // the rotate ring turns the frame (its parameter is the turn from the drag's start, always 0 at rest): changed = the frame moved
+                    const auto& Fp = m_JPreview.m_Frame; const auto& Fs = m_JDragStart.m_Frame;
+                    const bool bRoll = m_JDrag == JH_ROLL && std::abs(Fp.m_X * Fs.m_X + Fp.m_Y * Fs.m_Y + Fp.m_Z * Fs.m_Z + Fp.m_W * Fs.m_W) < 1.0f - 1e-7f;
+                    const bool bChanged = bRoll || (m_JDrag != JH_ROLL && (std::abs(q1[0] - q0[0]) > 1e-5f || (n == 2 && std::abs(q1[1] - q0[1]) > 1e-5f) || (m_JDragShift && std::abs(m_JPreview.m_SwingRz - m_JDragStart.m_SwingRz) > 1e-5f)));
                     m_JDrag = -1;
-                    if (bChanged) CommitJointLimit(m_JNames[b], JointSetArgs(m_JPreview), bSym);
+                    if (bChanged) CommitJointLimit(m_JNames[b], JointSetArgs(m_JPreview) + (bRoll ? std::format(" -Frame \"{} {} {} {}\"", Fp.m_X, Fp.m_Y, Fp.m_Z, Fp.m_W) : std::string()), bSym);
                 }
             }
 
