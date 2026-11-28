@@ -699,7 +699,7 @@ namespace xskeleton_editor
         std::vector<jfit_row>                                   m_FitRows;
         std::string                                             m_FitKey;               // the joint state + skeleton the proposal was made from
         int                                                     m_FitFrames = 0, m_FitFree = 0;
-        bool                                                    m_bFitIncludeReviewed = false, m_bFitOpen = false;
+        bool                                                    m_bFitIncludeReviewed = false, m_bFitOpen = false, m_bFitUseList = false;
         xskeleton_joints::resolution                            m_JointRes;
         std::vector<std::string>                                m_JNames;
         std::vector<std::int32_t>                               m_JParents;
@@ -2639,8 +2639,7 @@ namespace xskeleton_editor
                 S.m_Package = xstrtool::To(It->path().parent_path().stem().wstring());
                 S.m_bStale = S.m_E.m_Bones != m_JNames;            // the skeleton's bones changed since that package compiled
                 S.m_bUse = !S.m_bStale;
-                if (const auto& Picks = m_CProps.m_Whole.m_Animations; std::none_of(Picks.begin(), Picks.end(), [](const auto& P) { return P.m_Instance.m_Value == 0; }) && !Picks.empty()
-                    && std::none_of(Picks.begin(), Picks.end(), [&](const auto& P) { return S.m_Package == std::format("{:016X}", P.m_Instance.m_Value); })) S.m_bUse = false;     // packages chosen: only those
+                if (m_bFitUseList) { const auto& Picks = m_CProps.m_FromAnims.m_Animations; if (std::none_of(Picks.begin(), Picks.end(), [&](const auto& P) { return S.m_Package == std::format("{:016X}", P.m_Instance.m_Value); })) S.m_bUse = false; }     // only the listed packages
                 m_FitSources.push_back(std::move(S));
             }
             std::sort(m_FitSources.begin(), m_FitSources.end(), [](const auto& A, const auto& B) { return A.m_Package < B.m_Package; });
@@ -2692,7 +2691,7 @@ namespace xskeleton_editor
                 Rw.m_nCoverage = int(Cells.size());
                 if (Rw.m_Rep.m_iWorst >= 0) { Rw.m_iSrc = Where[Rw.m_Rep.m_iWorst][0]; Rw.m_iClip = Where[Rw.m_Rep.m_iWorst][1]; Rw.m_iFrame = Where[Rw.m_Rep.m_iWorst][2]; }
                 const auto* pO = pDesc->findJointOverride(m_JNames[b]);
-                Rw.m_bProtected = pO && pO->m_Review == xskeleton_desc::joint_review::REVIEWED && !m_bFitIncludeReviewed;
+                Rw.m_bProtected = false; (void)pO;          // every joint is set (reviewed or not)
                 Rw.m_bChanges  = xskeleton_joints::Describe(Rw.m_New) != xskeleton_joints::Describe(L);
                 Rw.m_bSelected = !Rw.m_bProtected && Rw.m_bChanges;
                 m_FitRows.push_back(Rw);
@@ -3498,7 +3497,6 @@ namespace xskeleton_editor
             m_ConstraintsInspector.Show();
             m_bCPCommitted = !ImGui::IsAnyItemActive();      // (an edit is applied when it ends - a drag is not an undo step per frame)
             ApplyConstraints();
-            if (m_bFitOpen) RenderFitBlock();
         }
 
         void SyncConstraints() noexcept
@@ -3576,7 +3574,19 @@ namespace xskeleton_editor
             if (C.m_bLimitsOn && int(C.m_Whole.m_Profile) != int(pDesc->m_JointProfile))
             { static constexpr const char* Pn[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3", "Humanoid v4" }; m_JointMsg = JointCommand(std::format("JointLimits -Profile \"{}\"", Pn[int(C.m_Whole.m_Profile) % 5])); }
             m_JFilter = static_cast<joint_filter>(int(C.m_Whole.m_Show));
-            if (std::exchange(C.m_Whole.m_bAnalyze, false)) { FitLoadSources(); m_FitRows.clear(); m_bFitOpen = true; m_JointMsg = FitAnalyze(); if (!m_FitRows.empty()) m_JointMsg += "\n" + FitApply(); }
+            if (std::exchange(C.m_FromAnims.m_bFind, false))
+            {
+                m_bFitUseList = false; FitLoadSources();
+                C.m_FromAnims.m_Animations.clear();
+                for (const auto& S : m_FitSources) if (!S.m_bStale) { xrsc::anim_package P; P.m_Instance.m_Value = std::stoull(S.m_Package, nullptr, 16); C.m_FromAnims.m_Animations.push_back(P); }
+                m_JointMsg = std::format("{} animation package(s) found for this skeleton", C.m_FromAnims.m_Animations.size());
+            }
+            if (std::exchange(C.m_FromAnims.m_bRun, false))
+            {
+                m_bFitUseList = true; FitLoadSources(); m_FitRows.clear();
+                m_JointMsg = C.m_FromAnims.m_Animations.empty() ? std::string("no animation packages in the list: press Find animation packages") : FitAnalyze();
+                if (!m_FitRows.empty()) m_JointMsg += "\n" + FitApply();
+            }
             for (auto& R : C.m_Attention)
             {
                 if (std::exchange(R.m_bA, false)) m_Selected = { R.m_Bone };
@@ -3932,7 +3942,6 @@ namespace xskeleton_editor
             // Analyze clips (J4): a proposal from what the packages on this skeleton do - nothing changes until Apply
             if (ImGui::Button("Analyze clips...")) { FitLoadSources(); m_FitRows.clear(); m_bFitOpen = true; }
             if (ImGui::IsItemHovered()) xeditor::hint::Text("Looks at what the animation packages on this skeleton do with each joint and proposes wider limits where the clips go further. It only proposes: nothing changes until you Apply.");
-            if (m_bFitOpen) RenderFitBlock();
 
             }
         }

@@ -174,21 +174,30 @@ namespace xskeleton_editor
         )
     };
 
+    // SetConstraintsFromAnimations: find the packages made for this skeleton, remove the ones you do not want, run
+    struct cp_from_anims
+    {
+        bool                            m_bFind = false, m_bRun = false;
+        std::vector<xrsc::anim_package> m_Animations;
+        XPROPERTY_DEF
+        ( "SetConstraintsFromAnimations", cp_from_anims
+        , XSK_CP_BUTTON("FindAnimationPackages", cp_from_anims, "Find animation packages", m_bFind, "Fills the list with every animation package made for this skeleton.")
+        , obj_member<"Animations", &cp_from_anims::m_Animations, member_ui_open<true>, member_help<"The animation packages whose motion sets the constraints: remove the ones you do not want.">>
+        , XSK_CP_BUTTON("RunAnalysis", cp_from_anims, "SetConstraintsFromAnimations", m_bRun, "Sets every joint's limit to the full range it moves through in these animations (2 degrees margin); joints that never move or that the rig drives keep theirs. One undo step.")
+        )
+    };
+
     struct cp_whole
     {
         cp_profile          m_Profile = cp_profile::V4;
         std::string         m_Counts, m_Counts2;
         cp_show             m_Show = cp_show::SELECTED;
-        bool                m_bAnalyze = false;
-        std::vector<xrsc::anim_package> m_Animations;   // the packages SetConstraintsFromAnimations reads (empty: every package made for this skeleton)
         XPROPERTY_DEF
         ( "WholeSkeleton", cp_whole
         , obj_member<"Profile", &cp_whole::m_Profile, member_enum_span<cp_profile_v>, member_help<"The preset the joints without an override take, pinned when limits were turned on (changing it is one undo step).">>
         , obj_member<"Joints",  &cp_whole::m_Counts,  member_flags<flags::SHOW_READONLY> >
         , obj_member<"Others",  &cp_whole::m_Counts2, member_flags<flags::SHOW_READONLY>, member_help<"Generic: a soft default on a bone no preset knows - review it. Driven: a helper the rig moves - no limit needed. No limit: nobody decided yet.">>
         , obj_member<"Show",    &cp_whole::m_Show,    member_enum_span<cp_show_v>, member_help<"Which joints draw their range in the view.">>
-        , obj_member<"Animations", &cp_whole::m_Animations, member_help<"The animation packages whose motion sets the constraints (empty: every package made for this skeleton)">>
-        , XSK_CP_BUTTON("SetConstraintsFromAnimations", cp_whole, "Set constraints from animations...", m_bAnalyze, "Measures how far each joint moves in the animations and proposes limits that cover it; nothing changes until you apply.")
         )
     };
 
@@ -202,6 +211,7 @@ namespace xskeleton_editor
         cp_poses            m_Poses;
         std::vector<cp_row> m_Attention;
         cp_whole            m_Whole;
+        cp_from_anims       m_FromAnims;
         XPROPERTY_DEF
         ( "Constraints", constraints_props
         , obj_member<"ConstraintsMode", &constraints_props::m_bMode, member_help<"Shows the selected bone's constraint on the bone: drag its handles to change it, the orange one to test it. The test pose is never saved.">>
@@ -213,6 +223,7 @@ namespace xskeleton_editor
         , obj_member<"TestPoses",       &constraints_props::m_Poses >
         , obj_member<"NeedsAttention",  &constraints_props::m_Attention, member_array_size_readonly<> >
         , obj_member<"WholeSkeleton",   &constraints_props::m_Whole >
+        , obj_member<"SetConstraintsFromAnimations", &constraints_props::m_FromAnims >
         )
     };
 #undef XSK_CP_BUTTON
@@ -223,6 +234,7 @@ namespace xskeleton_editor
     XPROPERTY_REG(cp_test)
     XPROPERTY_REG(cp_poses)
     XPROPERTY_REG(cp_whole)
+    XPROPERTY_REG(cp_from_anims)
     XPROPERTY_REG(constraints_props)
 }
 #endif
