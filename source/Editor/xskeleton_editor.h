@@ -422,6 +422,7 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hSwivel = m_Parser.addOption("Swivel", "\"dx dy dz\" metres (model space): the elbow/knee (the selected bone's joint) dragged by that much while the hand holds - the limb swings about its line; 0: no swivel", false, 1);
                     m_hI = m_Parser.addOption("PullTwist", "degrees: the pull handle's twist about the limb (its ring; the hand joins the chain, the rest flows up); 0: position only", false, 1);
                     m_hH = m_Parser.addOption("PlantFeet", "1: a pull moves the whole body with both feet held where they are (hips free); 0: the pulled bone and two above it", false, 1);
                     break;
@@ -451,7 +452,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -590,6 +591,8 @@ namespace xskeleton_editor
         bool                                                    m_bPulling = false, m_bPullHover = false;
         bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
         bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
+        bool                                                    m_bSwivel = false, m_bSwiveling = false, m_bSwivelHover = false;     // the elbow/knee handle (the inventory's first gap: every competitor has a pole)
+        xmath::fvec3                                            m_SwivelTargetView{}, m_SwivelPlane{};
         float                                                   m_PullTwist = 0;            // the pull handle's twist about the limb (radians; 0: position only) - its ring (Tomas 2026-11-28: "the IK handle has no concept of twisting")
         bool                                                    m_bTwisting = false, m_bTwistHover = false; float m_TwistLastA = 0;
         std::vector<int>                                        m_FeetCache; int m_FeetHips = -1; std::size_t m_FeetFor = 0;     // (the feet found for this skeleton: PullFeet)
@@ -990,7 +993,7 @@ namespace xskeleton_editor
             {
                 std::string On, Reset; GetArg(Cmd.m_Parser, Cmd.m_hA, On); GetArg(Cmd.m_Parser, Cmd.m_hB, Reset);
                 if (!On.empty()) { m_bJointsMode = On == "1" || On == "true"; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
-                if (Reset == "1" || Reset == "true") { m_PullTwist = 0; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
+                if (Reset == "1" || Reset == "true") { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
                 const int b = SelectedJoint();
                 std::string Filter, Inc, Fr, FrA, Chk, Asym, Said;
                 GetArg(Cmd.m_Parser, Cmd.m_hC, Filter); GetArg(Cmd.m_Parser, Cmd.m_hD, Inc); GetArg(Cmd.m_Parser, Cmd.m_hE, Fr); GetArg(Cmd.m_Parser, Cmd.m_hF, FrA); GetArg(Cmd.m_Parser, Cmd.m_hG, Chk); GetArg(Cmd.m_Parser, Cmd.m_hMirror, Asym);
@@ -1030,6 +1033,26 @@ namespace xskeleton_editor
                             m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
                             m_PullPlane = m_PullTargetView = BeginPullBase(S) + xmath::fvec3(d[0], d[1], d[2]) * S;      // (from the hand where the pull starts)
                             SolvePull(S); m_bPullHeld = true;
+                            Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
+                        }
+                    }
+                    std::string Sw; GetArg(Cmd.m_Parser, Cmd.m_hSwivel, Sw);
+                    if (!Sw.empty())
+                    {
+                        float d[3] = {};
+                        const int n = std::sscanf(Sw.c_str(), "%f %f %f", &d[0], &d[1], &d[2]);
+                        if (b < 0 || (!m_bPullHeld && ((m_PullEff = FirstChild(b)) < 0 || m_PullEff >= int(m_FrozenView.size())))) Said = "Swivel: select a joint with a child (and let the view draw)";
+                        else if (n == 1 && d[0] == 0) { m_bSwivel = false; if (m_bPullHeld) SolvePull(ViewScale()); Said = "no swivel; " + m_PullNote; }
+                        else if (n != 3) Said = "Swivel: \"dx dy dz\" metres, or 0";
+                        else
+                        {
+                            const float S = ViewScale();
+                            if (!m_bPullHeld) { m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_PullPlane = m_PullTargetView = BeginPullBase(S); }
+                            std::vector<xmath::fquat> Rr; std::vector<xmath::fvec3> P0, P1;      // (from the joint where the pull started)
+                            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_JRest, Rr, P0);
+                            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_PullBase, Rr, P1);
+                            m_SwivelTargetView = m_FrozenView[m_PullBone] + (P1[m_PullBone] - P0[m_PullBone]) * S + xmath::fvec3(d[0], d[1], d[2]) * S;
+                            m_bSwivel = true; SolvePull(S); m_bPullHeld = true;
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                         }
                     }
@@ -1548,7 +1571,7 @@ namespace xskeleton_editor
             if (bGizmo) ImGui::Dummy(Avail);
             else        ImGui::InvisibleButton("##SkeletonViewport", Avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
             const bool bHovered = ImGui::IsItemHovered() && !bGizmo;
-            if (!xeditor::transform_gizmo::Dragging() && !m_bPulling && !m_bTwisting && !(m_bJointsMode && (m_bPullHover || m_bTwistHover || m_JHandleHover >= 0 || m_JDrag >= 0)))
+            if (!xeditor::transform_gizmo::Dragging() && !m_bPulling && !m_bTwisting && !m_bSwiveling && !(m_bJointsMode && (m_bPullHover || m_bTwistHover || m_bSwivelHover || m_JHandleHover >= 0 || m_JDrag >= 0)))
             {
                 xeditor::PreviewGestures();
                 m_Scene.HandleInput();
@@ -1607,6 +1630,7 @@ namespace xskeleton_editor
                 if (m_bJointsMode && m_JHandleHover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartHandleDrag(Mouse);   // a limit handle wins
                 else if (m_bJointsMode && m_bPullHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartPull();     // the handle wins over a pick
                 else if (m_bJointsMode && m_bTwistHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartTwist(Mouse);     // its twist ring
+                else if (m_bJointsMode && m_bSwivelHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartSwivel();       // the elbow/knee
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     if (iHit != -1) Select(iHit, ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift);
@@ -1738,7 +1762,7 @@ namespace xskeleton_editor
             const int b = SelectedJoint();
             if (b < 0 || m_PullEff < 0) return;
             m_bPulling  = true;
-            if (!m_bPullHeld) { m_PullBone = b; m_PullTwist = 0; }      // (a held pull keeps its chain and its twist: the joint selected now is the one being fixed, not the one pulled)
+            if (!m_bPullHeld) { m_PullBone = b; m_PullTwist = 0; m_bSwivel = false; }      // (a held pull keeps its chain and its twist: the joint selected now is the one being fixed, not the one pulled)
             // Include this pose: only that joint's limit is lifted, every other joint keeps its own
             if (m_bJInclude && m_JIncludeBone >= 0 && m_JIncludeBone < int(m_JointRes.m_Limits.size()))
             {
@@ -1757,6 +1781,15 @@ namespace xskeleton_editor
         {
             if (!m_bPullHeld) { StartPull(); m_bPulling = false; m_bPullHeld = true; }
             m_bTwisting = true; m_TwistLastA = std::atan2(Mouse.y - m_HandleScreen.y, Mouse.x - m_HandleScreen.x);
+        }
+
+        // the elbow/knee handle's grab: a pull is held from the hand where it is, then the joint follows the mouse (a soft goal: the hand wins)
+        void StartSwivel() noexcept
+        {
+            if (!m_bPullHeld) { StartPull(); m_bPulling = false; m_bPullHeld = true; }
+            if (m_PullBone < 0 || m_PullBone >= int(m_Scaled.size())) return;
+            if (!m_bSwivel) m_SwivelTargetView = m_Scaled[m_PullBone].m_Position;
+            m_SwivelPlane = m_SwivelTargetView; m_bSwivel = m_bSwiveling = true;
         }
 
         // The pose a pull starts from: the test pose (else the rest) with the chain's joints that are outside their limits put on them - Lilly's
@@ -1839,15 +1872,32 @@ namespace xskeleton_editor
                 for (const int f : m_FeetCache) { ik_task P; P.m_Bone = f; P.m_bPosition = P.m_bOrientation = P.m_bHard = true; P.m_Position = Pb[f]; P.m_Orientation = Rb[f]; W[f] = 1; Tk.push_back(P); }
                 St.m_TranslateBone = m_FeetHips;
             }
+            int iSwivel = -1;
+            if (m_bSwivel && m_PullBone >= 0 && m_JParents[m_PullBone] >= 0)
+            {   // the swivel: the pulled bone's joint (elbow, knee) toward where it was dragged - soft and light, the hand's target wins
+                ik_task E; E.m_Bone = m_PullBone; E.m_bPosition = true; E.m_Weight = 0.25f;
+                E.m_Position = Pr[m_PullBone] + (m_SwivelTargetView - m_FrozenView[m_PullBone]) * (1.0f / std::max(Scale, 1e-6f));
+                iSwivel = int(Tk.size()); Tk.push_back(E);
+                Tk[0].m_bHard = true;      // (the hand is a pin while the elbow swings: the elbow moves only in what the hand leaves free - a real swivel)
+            }
             std::vector<ik_task_report> Rep(Tk.size());
             m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, Tk, Rep, m_TestPose, St);     // (from the start pose and the last result, the better kept: no jumps between equally good poses)
             m_PullRep = Rep[0];
             m_bTestPose = true;
             m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
             if (T.m_bOrientation) m_PullNote += m_PullRep.m_AngMiss < 0.0175f ? std::format("; twist {:.0f} deg", m_PullTwist * 57.29578f) : std::format("; twist {:.0f} deg, {:.0f} deg short", m_PullTwist * 57.29578f, m_PullRep.m_AngMiss * 57.29578f);
-            if (Rep.size() > 1)
+            if (iSwivel >= 0)
+            {   // how far the elbow/knee actually swung (it moves on a circle about the limb's line; the limits may stop it)
+                std::vector<xmath::fquat> Ra; std::vector<xmath::fvec3> Pa, Pb0;
+                details::WorldRP(skeleton_view{ m_JParents }, m_TestPose, Ra, Pa);
+                details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, Ra, Pb0);
+                const float Moved = (Pa[m_PullBone] - Pb0[m_PullBone]).Length(), Miss = Rep[std::size_t(iSwivel)].m_PosMiss;
+                m_PullNote += Miss < 0.01f ? std::format("; elbow/knee swung {:.1f} cm, where asked", Moved * 100.0f)
+                                           : std::format("; elbow/knee swung {:.1f} cm ({:.1f} cm from the mouse: it moves on a circle about the limb; the stops below say if a limit holds it)", Moved * 100.0f, Miss * 100.0f);
+            }
+            if (Rep.size() > std::size_t(iSwivel >= 0 ? 2 : 1))
             {
-                float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) Slide = std::max(Slide, Rep[i].m_PosMiss);
+                float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) if (int(i) != iSwivel) Slide = std::max(Slide, Rep[i].m_PosMiss);
                 m_PullNote += Slide < 0.002f ? std::string("; feet held") : std::format("; a foot slid {:.1f} cm", Slide * 100.0f);
             }
             m_AtLimit.clear();
@@ -1883,7 +1933,7 @@ namespace xskeleton_editor
                 return S;
             }
             if (R.m_Reasons & ik_reason::REACH)  return "beyond reach of the chain";
-            if (R.m_Reasons & ik_reason::LOCKED) return "the chain is 3 bones: the rest of the body is held";
+            if (R.m_Reasons & ik_reason::LOCKED) return m_bPlantFeet && !m_FeetCache.empty() ? "the planted feet hold the body" : "the chain is 3 bones: the rest of the body is held";
             if (R.m_Reasons & ik_reason::BUDGET) return "the solver ran out of iterations";
             return "missed";
         }
@@ -2563,7 +2613,7 @@ namespace xskeleton_editor
                 }
             }
 
-            m_bPullHover = m_bTwistHover = false; m_JHandleHover = -1; m_JHandles.clear();
+            m_bPullHover = m_bTwistHover = m_bSwivelHover = false; m_JHandleHover = -1; m_JHandles.clear();
             if (b < 0) { m_PullEff = -1; return; }
             const auto  Local = LocalOf(b);
             const bool  bReviewed = Reviewed(b);
@@ -2770,6 +2820,44 @@ namespace xskeleton_editor
                         if (std::abs(da) > 1e-5f) SolvePull(Scale);
                     }
                     else { m_bTwisting = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); }
+                }
+            }
+
+            // the elbow/knee handle (lime): the pulled bone's joint - drag it and the limb swings about its line, the hand held; double-click: no swivel
+            {
+                const int e = m_bPullHeld ? m_PullBone : b;
+                ImVec2 Es;
+                if (e >= 0 && m_JParents[e] >= 0 && e < int(m_Scaled.size()) && ProjectView(m_Scaled[e].m_Position, Min, Size, Es))
+                {
+                    const ImU32 Lm = IM_COL32(170, 255, 60, 255);
+                    const float dx = Mouse.x - Es.x, dy = Mouse.y - Es.y;
+                    m_bSwivelHover = !m_bPulling && !m_bTwisting && !m_bSwiveling && !m_bPullHover && !m_bTwistHover && m_JHandleHover < 0 && m_JDrag < 0 && dx * dx + dy * dy < 100.0f;
+                    const bool bHot = m_bSwivelHover || m_bSwiveling;
+                    const float R = bHot ? 9.0f : 7.0f;
+                    pDraw->AddCircle(Es, R, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Es, R, Lm, 0, 2.5f);
+                    for (const float s : { -1.0f, 1.0f })      // two small arcs: it swings
+                        pDraw->PathArcTo(Es, R + 5, s > 0 ? 0.3f : 3.44f, s > 0 ? 1.3f : 4.44f, 8), pDraw->PathStroke(Lm, 0, 2.0f);
+                    pDraw->AddText(ImVec2(Es.x + R + 6, Es.y - 7), Lm, "swivel");
+                    if (m_bSwivelHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag: swing the elbow/knee about the limb, the hand held\ndouble-click: no swivel");
+                    if (m_bSwivelHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bSwivel) { m_bSwivel = m_bSwiveling = false; SolvePull(Scale); }
+                    ImVec2 Gs;
+                    if (m_bSwivel && ProjectView(m_SwivelTargetView, Min, Size, Gs))
+                    {
+                        pDraw->AddCircle(Gs, 6.0f, IM_COL32(170, 255, 60, 160), 0, 2.0f);
+                        for (int k = 0; k < 8; ++k) if ((k & 1) == 0) pDraw->AddLine(ImVec2(Es.x + (Gs.x - Es.x) * k / 8, Es.y + (Gs.y - Es.y) * k / 8), ImVec2(Es.x + (Gs.x - Es.x) * (k + 1) / 8, Es.y + (Gs.y - Es.y) * (k + 1) / 8), IM_COL32(170, 255, 60, 160), 1.5f);
+                    }
+                }
+                if (m_bSwiveling)
+                {
+                    if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                    {
+                        const auto Cam = m_Scene.m_View.getPosition();
+                        const auto Dir = m_Scene.m_View.RayFromScreen(Mouse.x, Mouse.y);
+                        const auto Nn  = (m_SwivelPlane - Cam).NormalizeSafeCopy();
+                        const float Den = Dir.Dot(Nn);
+                        if (std::abs(Den) > 1e-6f) { m_SwivelTargetView = Cam + Dir * ((m_SwivelPlane - Cam).Dot(Nn) / Den); SolvePull(Scale); }
+                    }
+                    else { m_bSwiveling = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); }
                 }
             }
 
@@ -3049,7 +3137,7 @@ namespace xskeleton_editor
                     }
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Reset test pose")) { m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (the pose only: limits are never touched by it)
+                if (ImGui::SmallButton("Reset test pose")) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (the pose only: limits are never touched by it)
             }
             }
             // the joints that need attention: click to select; a frame can be confirmed from here
