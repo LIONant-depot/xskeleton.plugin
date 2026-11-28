@@ -422,6 +422,7 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hPullAxis    = m_Parser.addOption("PullAxis", "Free, X, Y or Z: the pull handle moves only along that model axis (through where the drag started)", false, 1);
                     m_hSaveCheck   = m_Parser.addOption("SaveCheck",   "<name>: the held test (pull, twist, swivel, feet, pins) saved in the skeleton; re-run after every limit edit", false, 1);
                     m_hDeleteCheck = m_Parser.addOption("DeleteCheck", "<name>", false, 1);
                     m_hRunChecks   = m_Parser.addOption("RunChecks",   "1: run every saved test pose now; says pass / fail each", false, 1);
@@ -458,7 +459,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -599,6 +600,7 @@ namespace xskeleton_editor
         bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
         struct pull_pin { int m_Bone = -1; int m_Mode = 3; xmath::fvec3 m_P{}; xmath::fquat m_R = xmath::fquat::fromIdentity(); };     // (mode: 1 position, 2 rotation, 3 both; model space, where it was pinned)
         std::vector<pull_pin>                                   m_Pins; int m_PinMode = 3;
+        int                                                     m_PullAxis = 0;     // 0 free (the camera plane), 1 x, 2 y, 3 z: the pull moves along that model axis (the inventory's gap 3)
         struct check_result { bool m_bPass = false; std::string m_Note; };
         std::vector<check_result>                               m_CheckRes; bool m_bChecksStale = true; std::string m_CheckJointState;     // (the saved test poses' last run, and the joint state it ran on)      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
         bool                                                    m_bSwivel = false, m_bSwiveling = false, m_bSwivelHover = false;     // the elbow/knee handle (the inventory's first gap: every competitor has a pole)
@@ -1058,6 +1060,7 @@ namespace xskeleton_editor
                             if (pDesc) for (std::size_t i = 0; i < m_CheckRes.size() && i < pDesc->m_PoseChecks.size(); ++i) Said += std::format("; {} {}: {}", m_CheckRes[i].m_bPass ? "PASS" : "FAIL", pDesc->m_PoseChecks[i].m_Name, m_CheckRes[i].m_Note);
                         }
                     }
+                    { std::string Ax; GetArg(Cmd.m_Parser, Cmd.m_hPullAxis, Ax); if (!Ax.empty()) { m_PullAxis = (Ax == "X" || Ax == "x") ? 1 : (Ax == "Y" || Ax == "y") ? 2 : (Ax == "Z" || Ax == "z") ? 3 : 0; Said = std::format("the pull moves {}", m_PullAxis ? std::string("along ") + "XYZ"[m_PullAxis - 1] : std::string("freely")); } }
                     std::string Pn, Upn; GetArg(Cmd.m_Parser, Cmd.m_hPin, Pn); GetArg(Cmd.m_Parser, Cmd.m_hUnpin, Upn);
                     auto BoneOf = [&](const std::string& Nm) { for (int i = 0; i < int(m_JNames.size()); ++i) if (m_JNames[std::size_t(i)] == Nm) return i; return -1; };
                     if (!Pn.empty())
@@ -3006,6 +3009,13 @@ namespace xskeleton_editor
                 }
             }
 
+            if (m_PullAxis > 0 && (m_bPulling || m_bPullHeld))
+            {   // the axis the pull is held to, in its colour (x red, y green, z blue)
+                const xmath::fvec3 A(m_PullAxis == 1 ? 1.0f : 0.0f, m_PullAxis == 2 ? 1.0f : 0.0f, m_PullAxis == 3 ? 1.0f : 0.0f);
+                const ImU32 Ac = m_PullAxis == 1 ? IM_COL32(255, 80, 80, 230) : m_PullAxis == 2 ? IM_COL32(110, 230, 110, 230) : IM_COL32(90, 150, 255, 230);
+                ImVec2 a0, a1;
+                if (ProjectView(m_PullPlane - A * 0.6f, Min, Size, a0) && ProjectView(m_PullPlane + A * 0.6f, Min, Size, a1)) { pDraw->AddLine(a0, a1, IM_COL32(0, 0, 0, 160), 4.0f); pDraw->AddLine(a0, a1, Ac, 2.0f); }
+            }
             if (m_bPulling)
             {
                 if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
@@ -3016,6 +3026,12 @@ namespace xskeleton_editor
                     const auto N   = (m_PullPlane - Cam).NormalizeSafeCopy();
                     const float Den = Dir.Dot(N);
                     if (std::abs(Den) > 1e-6f) m_PullTargetView = Cam + Dir * ((m_PullPlane - Cam).Dot(N) / Den);
+                    if (m_PullAxis > 0)
+                    {   // the point of the axis line (through where the drag started) closest to the mouse ray
+                        const xmath::fvec3 A(m_PullAxis == 1 ? 1.0f : 0.0f, m_PullAxis == 2 ? 1.0f : 0.0f, m_PullAxis == 3 ? 1.0f : 0.0f);
+                        const auto W0 = m_PullPlane - Cam; const float b = A.Dot(Dir), d = A.Dot(W0), e = Dir.Dot(W0), Dn = 1.0f - b * b;
+                        if (Dn > 1e-5f) m_PullTargetView = m_PullPlane + A * ((b * e - d) / Dn);
+                    }
                     SolvePull(Scale);       // (the model-space request, the solve, the note and the joints at a limit)
                 }
                 else { m_bPulling = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_bPullHeld = true; }     // the request stays (the ghost, the gap): edit a limit and it solves again
@@ -3291,6 +3307,12 @@ namespace xskeleton_editor
             if (ImGui::CollapsingHeader("Test (drag the orange handle; its ring twists)###test", ImGuiTreeNodeFlags_DefaultOpen))
             {
             if (ImGui::Checkbox("Feet planted", &m_bPlantFeet)) m_bPullResolve = m_bPullHeld;
+            {
+                static constexpr const char* Axes[] = { "Free", "X", "Y", "Z" };
+                ImGui::SameLine(); ImGui::SetNextItemWidth(80);
+                ImGui::Combo("Drag along", &m_PullAxis, Axes, 4);
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("Free: the handle follows the mouse on the plane facing the camera. X, Y or Z: it moves only along that axis through where the drag started (drawn red, green or blue).");
+            }
             {   // pins: any bone held where it is while another is pulled
                 const int bs = SelectedJoint();
                 static constexpr const char* PinModes[] = { "Position", "Rotation", "Both" };
