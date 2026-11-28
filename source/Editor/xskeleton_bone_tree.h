@@ -23,6 +23,8 @@ namespace xskeleton_editor
             std::function<void(int iRow, bool bOpen)>               m_AfterItem;               // right after the tree item (icons, rename, menus, other columns); may be empty
             std::function<bool(int iRow)>                           m_HideLabel;               // the label is drawn by the hook (a rename box); may be empty
             std::function<void(int iRow)>                           m_BeforeItem;              // the columns before the tree's (TreeColumn > 0); may be empty
+            std::function<void(int iRow)>                           m_SelectRow;               // a click on a row with NO runtime bone (folded, deleted, dropped): still selectable to see what it is; may be empty
+            std::function<bool(int iRow)>                           m_RowSelected;             // such a row is the selected one; may be empty
         };
 
         // Call once per frame before Render: brings a bone hovered or newly selected in the 3D view (not in the tree) into view
@@ -57,7 +59,7 @@ namespace xskeleton_editor
         void Node(const std::vector<row>& Rows, int r, const std::set<int>& Selected, int& Hovered, const hooks& H, int Depth) noexcept
         {
             const auto& R = Rows[r];
-            const bool bKids = !m_Children[r].empty(), bSelected = R.m_iBone >= 0 && Selected.count(R.m_iBone);
+            const bool bKids = !m_Children[r].empty(), bSelected = (R.m_iBone >= 0 && Selected.count(R.m_iBone)) || (R.m_iBone < 0 && H.m_RowSelected && H.m_RowSelected(r));
             ImGui::TableNextRow();
             if (R.m_iBone >= 0 && R.m_iBone == Hovered) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_HeaderHovered));
             if (H.m_BeforeItem) H.m_BeforeItem(r);      // (the tree's indent reaches every column: a hook places its cell from the column's edges)
@@ -74,6 +76,7 @@ namespace xskeleton_editor
             if (R.m_TextColor) ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) { Hovered = R.m_iBone; m_bTreeHovered = true; }
             if (!bHide && ImGui::IsItemClicked() && R.m_iBone >= 0 && H.m_Select) H.m_Select(R.m_iBone, ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift);
+            else if (!bHide && ImGui::IsItemClicked() && R.m_iBone < 0 && H.m_SelectRow) H.m_SelectRow(r);      // (the user may want to see it and tell what it is - Tomas 2026-11-28)
             if (H.m_AfterItem) H.m_AfterItem(r, bOpen);
             if (bKids && bOpen)
             {
