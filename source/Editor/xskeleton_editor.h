@@ -1729,7 +1729,7 @@ namespace xskeleton_editor
                 m_Ik.Setup(m_JParents, Lim);
             }
             else m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
-            m_PullBase  = m_bTestPose ? m_TestPose : m_JRest;     // a pull solves from the pose it started on (the result does not depend on how often the mouse moved)
+            m_PullBase  = m_bTestPose ? m_TestPose : m_JRest;     // a pull solves from the pose it started on (and from its last result, kept only when as good: SolvePull)
             m_PullPlane = m_PullTargetView = m_Scaled[m_PullEff].m_Position;
         }
 
@@ -1745,7 +1745,7 @@ namespace xskeleton_editor
             T.m_Position = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / std::max(Scale, 1e-6f));
             std::vector<std::uint8_t> W(m_JNames.size(), 0);
             for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a]) W[a] = 1;     // the bone and two above it; the root never
-            m_Ik.Solve(m_PullBase, W, { &T, 1 }, { &m_PullRep, 1 }, m_TestPose);
+            m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, { &T, 1 }, { &m_PullRep, 1 }, m_TestPose);     // (from the start pose and the last result, the better kept: no jumps between equally good poses)
             m_bTestPose = true;
             m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
             m_AtLimit.clear();
