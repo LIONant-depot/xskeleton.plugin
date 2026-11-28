@@ -193,6 +193,7 @@ namespace xskeleton_editor
     struct constraints_props
     {
         bool                m_bMode = false, m_bLimitsOn = false;
+        bool                m_bShowLabels = true;       // the words drawn in the view (handle names, the joint summary, Relaxed / Twist now); hover tips stay
         std::string         m_Message;
         cp_selected         m_Sel;
         cp_test             m_Test;
@@ -203,6 +204,7 @@ namespace xskeleton_editor
         ( "Constraints", constraints_props
         , obj_member<"ConstraintsMode", &constraints_props::m_bMode, member_help<"Shows the selected bone's constraint on the bone: drag its handles to change it, the orange one to test it. The test pose is never saved.">>
         , obj_member<"LimitsOn",        &constraints_props::m_bLimitsOn, member_help<"Off: what you see is a preview (compiled skeletons have no limits). On: the limits are compiled; the profile is pinned.">>
+        , obj_member<"ShowLabels",      &constraints_props::m_bShowLabels, member_help<"Show the words in the view (handle names, the joint summary, Relaxed, Twist now, pin, swivel, pull). Off when they get in the way; pointing at a handle still explains it.">>
         , obj_member<"Message",         &constraints_props::m_Message, member_flags<flags::SHOW_READONLY>, member_dynamic_flags<+[](const constraints_props& O) { xproperty::flags::type F{}; F.m_bDontShow = O.m_Message.empty(); return F; }> >
         , obj_member<"Selected",        &constraints_props::m_Sel >
         , obj_member<"Test",            &constraints_props::m_Test >

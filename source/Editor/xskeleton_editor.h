@@ -2890,7 +2890,7 @@ namespace xskeleton_editor
             using namespace xanimation;
             auto P = [&](const xmath::fvec3& V, ImVec2& O) { return ProjectView(V, Min, Size, O); };
             constexpr float R2D = 57.29578f;
-            auto Text = [&](ImVec2 Pt, ImU32 Col, const std::string& S) { const ImVec2 Sz = ImGui::CalcTextSize(S.c_str()); pDraw->AddRectFilled(ImVec2(Pt.x - 3, Pt.y - 2), ImVec2(Pt.x + Sz.x + 3, Pt.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f); pDraw->AddText(Pt, Col, S.c_str()); };
+            auto Text = [&](ImVec2 Pt, ImU32 Col, const std::string& S) { if (!m_CProps.m_bShowLabels) return;  const ImVec2 Sz = ImGui::CalcTextSize(S.c_str()); pDraw->AddRectFilled(ImVec2(Pt.x - 3, Pt.y - 2), ImVec2(Pt.x + Sz.x + 3, Pt.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f); pDraw->AddText(Pt, Col, S.c_str()); };
             // the relaxed pose: a solid cyan arrow (where the bone returns when nothing acts on it: L.m_Relaxed, world = Ap J X) with a flat
             // paddle for a head - the paddle's face shows the relaxed twist (roll), which a plain line cannot
             {
@@ -2997,7 +2997,7 @@ namespace xskeleton_editor
                     const auto& L = m_JointRes.m_Limits[j];
                     const auto  Ev = Evaluate(L, LocalOf(j), 2e-3f);
                     DrawLimitShape(pDraw, Min, Size, JointCtx(j, L, LocalOf(j)), L, Ev, IM_COL32(150, 170, 200, 170), 1.0f, !Reviewed(j), false);
-                    if (const auto Tag = JointTag(j, Ev); !Tag.empty()) { ImVec2 S; if (ProjectView(m_Scaled[j].m_Position, Min, Size, S)) Text(ImVec2(S.x + 6, S.y - 16), IM_COL32(255, 220, 120, 255), Tag); }
+                    if (const auto Tag = JointTag(j, Ev); !Tag.empty() && m_CProps.m_bShowLabels) { ImVec2 S; if (ProjectView(m_Scaled[j].m_Position, Min, Size, S)) Text(ImVec2(S.x + 6, S.y - 16), IM_COL32(255, 220, 120, 255), Tag); }
                     ++nDrawn;
                 }
             }
@@ -3045,7 +3045,7 @@ namespace xskeleton_editor
                 if (MirrorPreview(b, L, Dst, M) && Dst >= 0 && Dst < int(m_Scaled.size()))
                 {
                     DrawLimitShape(pDraw, Min, Size, JointCtx(Dst, M, LocalOf(Dst)), M, Evaluate(M, LocalOf(Dst), 2e-3f), IM_COL32(220, 160, 255, 200), 1.5f, true, false);
-                    ImVec2 S; if (ProjectView(m_Scaled[Dst].m_Position, Min, Size, S)) Text(ImVec2(S.x + 8, S.y + 8), IM_COL32(220, 180, 255, 255), std::format("{} (mirrored)", m_JNames[Dst]));
+                    ImVec2 S; if (m_CProps.m_bShowLabels && ProjectView(m_Scaled[Dst].m_Position, Min, Size, S)) Text(ImVec2(S.x + 8, S.y + 8), IM_COL32(220, 180, 255, 255), std::format("{} (mirrored)", m_JNames[Dst]));
                 }
             }
 
@@ -3055,7 +3055,7 @@ namespace xskeleton_editor
                 ImVec2 a, e; if (ProjectView(K.P0, Min, Size, a) && ProjectView(K.P0 + Now * K.Len, Min, Size, e))
                 {
                     pDraw->AddLine(a, e, Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 80, 60, 255), 2.5f);
-                    Text(ImVec2(e.x + 6, e.y - 7), Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 120, 100, 255), Eval.m_bInside ? "Bone now" : "Bone now - outside its limit");
+                    if (m_CProps.m_bShowLabels) Text(ImVec2(e.x + 6, e.y - 7), Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 120, 100, 255), Eval.m_bInside ? "Bone now" : "Bone now - outside its limit");
                 }
             }
             DrawRelaxedAndTwist(pDraw, Min, Size, K, L);      // (step 2 of the joint limit controls design: the relaxed pose seen, the twist readable)
@@ -3112,7 +3112,7 @@ namespace xskeleton_editor
                     default:
                         Diamond(R * 1.3f); break;       // (the relaxed arrow is named at its head already)
                     }
-                    if (pWord && !bHot) pDraw->AddText(ImVec2(S.x + 9, S.y + 4), Col, pWord);
+                    if (pWord && !bHot && m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(S.x + 9, S.y + 4), Col, pWord);
                     if (bHot && m_JDrag < 0) Text(ImVec2(S.x + 10, S.y - 18), IM_COL32(255, 255, 255, 255), std::format("{}{}", JHName(k), k <= JH_RZ_N ? " (Shift: both)" : ""));
                 }
 
@@ -3157,7 +3157,7 @@ namespace xskeleton_editor
                     if (m_bJInclude && m_bJIncludeValid && m_JIncludeBone == b)
                         Txt += std::format("\nInclude: {}{}", xskeleton_joints::Describe(m_JIncludeProposal)
                                           , m_JIncludeRep.m_nOffModel ? "\nthis pose needs another axis: 'Make it a ball' in the panel" : "");
-                    Text(ImVec2(S.x + 10, S.y + 10), IM_COL32(255, 255, 255, 240), Txt);
+                    if (m_CProps.m_bShowLabels) Text(ImVec2(S.x + 10, S.y + 10), IM_COL32(255, 255, 255, 240), Txt);
                 }
             }
 
@@ -3179,7 +3179,7 @@ namespace xskeleton_editor
             handles::Draw(*pDraw, Hs, handles::kind::pull, m_bPullHover, m_bPulling);       // the same handle as the animation editor's Pose tool
             pDraw->AddCircle(Hs, 15.0f, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Hs, 15.0f, IM_COL32(255, 150, 40, 255), 0, 3.0f);      // (a ring around it: easy to find - Tomas 2026-11-28)
             for (int q = 0; q < 4; ++q) { const float a = q * 1.5707963f; const ImVec2 D(std::cos(a), std::sin(a)); pDraw->AddLine(ImVec2(Hs.x + D.x * 18, Hs.y + D.y * 18), ImVec2(Hs.x + D.x * 25, Hs.y + D.y * 25), IM_COL32(255, 150, 40, 255), 3.0f); }
-            { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 42, Hs.y - 16), IM_COL32(255, 170, 60, 255), pT); }
+            if (m_CProps.m_bShowLabels) { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 42, Hs.y - 16), IM_COL32(255, 170, 60, 255), pT); }
 
             // the twist ring around the pull handle (magenta): drag it round to twist the hand about the limb; double-click: no twist
             {
@@ -3195,7 +3195,7 @@ namespace xskeleton_editor
                 const float A = -1.5707963f + m_PullTwist * Facing;       // the knob: the twist asked for (0 at the top)
                 const ImVec2 Kn(Hs.x + std::cos(A) * TR, Hs.y + std::sin(A) * TR);
                 pDraw->AddCircleFilled(Kn, bHot ? 7.0f : 5.5f, Mg); pDraw->AddCircle(Kn, bHot ? 7.0f : 5.5f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
-                pDraw->AddText(ImVec2(Hs.x + 42, Hs.y + 2), Mg, std::abs(m_PullTwist) > 1e-4f ? std::format("twist {:.0f} deg", m_PullTwist * 57.29578f).c_str() : "twist");
+                if (m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(Hs.x + 42, Hs.y + 2), Mg, std::abs(m_PullTwist) > 1e-4f ? std::format("twist {:.0f} deg", m_PullTwist * 57.29578f).c_str() : "twist");
                 if (m_bTwistHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag round: twist the hand about the limb\ndouble-click: no twist");
                 if (m_bTwistHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bPullHeld) { m_PullTwist = 0; m_bTwisting = false; SolvePull(Scale); }
                 if (m_bTwisting)
@@ -3219,7 +3219,7 @@ namespace xskeleton_editor
                 const ImU32 Rd = IM_COL32(255, 70, 70, 255);
                 pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(20, 20, 20, 255), 4.0f); pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(230, 230, 230, 255), 2.0f);
                 pDraw->AddCircleFilled(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, Rd); pDraw->AddCircle(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
-                pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
+                if (m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
             }
 
             // the elbow/knee handle (lime): the pulled bone's joint - drag it and the limb swings about its line, the hand held; double-click: no swivel
@@ -3236,7 +3236,7 @@ namespace xskeleton_editor
                     pDraw->AddCircle(Es, R, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Es, R, Lm, 0, 2.5f);
                     for (const float s : { -1.0f, 1.0f })      // two small arcs: it swings
                         pDraw->PathArcTo(Es, R + 5, s > 0 ? 0.3f : 3.44f, s > 0 ? 1.3f : 4.44f, 8), pDraw->PathStroke(Lm, 0, 2.0f);
-                    pDraw->AddText(ImVec2(Es.x + R + 6, Es.y - 7), Lm, "swivel");
+                    if (m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(Es.x + R + 6, Es.y - 7), Lm, "swivel");
                     if (m_bSwivelHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag: swing the elbow/knee about the limb, the hand held\ndouble-click: no swivel");
                     if (m_bSwivelHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bSwivel) { m_bSwivel = m_bSwiveling = false; SolvePull(Scale); }
                     ImVec2 Gs;
