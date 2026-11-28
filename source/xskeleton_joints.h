@@ -18,7 +18,7 @@ namespace xskeleton_joints
         std::vector<std::string>                m_Source;       // per bone: "override (...)", "preset", "preset, frame needs confirmation", "unspecified"
         std::vector<std::string>                m_Warnings;
         std::vector<std::string>                m_Errors;       // a malformed override: the compile fails, naming the field
-        int                                     m_nOverride = 0, m_nPreset = 0, m_nUnspecified = 0, m_nNeedFrame = 0;
+        int                                     m_nOverride = 0, m_nPreset = 0, m_nUnspecified = 0, m_nNeedFrame = 0, m_nDriven = 0, m_nGeneric = 0;
     };
 
     inline constexpr float deg_v = 3.14159265f / 180.0f;
@@ -40,12 +40,12 @@ namespace xskeleton_joints
     }
 
     // the humanoid preset version a profile pins (0: none) and its name
-    inline int ProfileVersion(xskeleton_desc::joint_profile P) noexcept { return P == xskeleton_desc::joint_profile::HUMANOID_V1 ? 1 : P == xskeleton_desc::joint_profile::HUMANOID_V2 ? 2 : P == xskeleton_desc::joint_profile::HUMANOID_V3 ? 3 : 0; }
+    inline int ProfileVersion(xskeleton_desc::joint_profile P) noexcept { return P == xskeleton_desc::joint_profile::HUMANOID_V1 ? 1 : P == xskeleton_desc::joint_profile::HUMANOID_V2 ? 2 : P == xskeleton_desc::joint_profile::HUMANOID_V3 ? 3 : P == xskeleton_desc::joint_profile::HUMANOID_V4 ? 4 : 0; }
     // Pinning happens on activation: a skeleton with limits OFF always previews the newest preset (whatever JointProfile says); turning
     // limits ON writes the newest profile into JointProfile (same undo step) and that version is used from then on until the user changes it.
-    inline constexpr auto newest_profile_v = xskeleton_desc::joint_profile::HUMANOID_V3;
+    inline constexpr auto newest_profile_v = xskeleton_desc::joint_profile::HUMANOID_V4;
     inline xskeleton_desc::joint_profile EffectiveProfile(const xskeleton_desc::descriptor& D) noexcept { return D.m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? D.m_JointProfile : newest_profile_v; }
-    inline const char* ProfileName(xskeleton_desc::joint_profile P) noexcept { const int V = ProfileVersion(P); return V == 1 ? xanimation::humanoid_v1_name_v : V == 2 ? xanimation::humanoid_v2_name_v : V == 3 ? xanimation::humanoid_v3_name_v : "no profile"; }
+    inline const char* ProfileName(xskeleton_desc::joint_profile P) noexcept { const int V = ProfileVersion(P); return V == 1 ? xanimation::humanoid_v1_name_v : V == 2 ? xanimation::humanoid_v2_name_v : V == 3 ? xanimation::humanoid_v3_name_v : V == 4 ? xanimation::humanoid_v4_name_v : "no profile"; }
 
     inline xanimation::joint_limit LimitFromOverride(const xskeleton_desc::joint_override& O, const xmath::fquat& Rest, const xmath::fquat& SuggestedFrame)
     {
@@ -96,8 +96,9 @@ namespace xskeleton_joints
         {
             const bool bPreset = Rows[b].m_Source == xanimation::joint_source::PRESET;
             const bool bFrame  = bPreset && R.m_Limits[b].m_Type != xanimation::joint_type::FREE && Rows[b].m_Frame == xanimation::frame_confidence::NEEDS_CONFIRMATION;
-            R.m_Source[b] = bPreset ? (bFrame ? "preset, frame needs confirmation" : "preset") : "unspecified";
-            if (bPreset) ++R.m_nPreset; else ++R.m_nUnspecified;
+            const bool bDriven = Rows[b].m_Source == xanimation::joint_source::DRIVEN, bGeneric = Rows[b].m_Source == xanimation::joint_source::GENERIC;
+            R.m_Source[b] = bPreset ? (bFrame ? "preset, frame needs confirmation" : "preset") : bDriven ? "driven (a helper the rig moves: no limit needed)" : bGeneric ? "generic (a soft default: review it)" : "unspecified";
+            if (bPreset) ++R.m_nPreset; else if (bDriven) ++R.m_nDriven; else if (bGeneric) ++R.m_nGeneric; else ++R.m_nUnspecified;
             if (bFrame) ++R.m_nNeedFrame;
         }
         for (const auto& O : Desc.m_JointOverrides)
@@ -110,7 +111,7 @@ namespace xskeleton_joints
             const auto Suggested = bPresetFrame ? R.m_Limits[b].m_Frame : xanimation::SuggestFrame(Parents, Rest, b, C);
             const auto L = LimitFromOverride(O, Rest.m_Rotation[b], Suggested);
             if (const char* pErr = xanimation::Validate(L); pErr) { R.m_Errors.push_back(std::format("Joint override for '{}': {}", O.m_BoneName, pErr)); continue; }
-            if (Rows[b].m_Source == xanimation::joint_source::PRESET) --R.m_nPreset; else --R.m_nUnspecified;
+            if (Rows[b].m_Source == xanimation::joint_source::PRESET) --R.m_nPreset; else if (Rows[b].m_Source == xanimation::joint_source::DRIVEN) --R.m_nDriven; else if (Rows[b].m_Source == xanimation::joint_source::GENERIC) --R.m_nGeneric; else --R.m_nUnspecified;
             ++R.m_nOverride;
             R.m_Limits[b] = L;
             R.m_Source[b] = std::format("override ({}{})", O.m_Source == xskeleton_desc::joint_source::FITTED ? "fitted" : O.m_Source == xskeleton_desc::joint_source::PRESET ? "preset copy" : "custom"

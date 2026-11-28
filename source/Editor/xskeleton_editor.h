@@ -3141,8 +3141,9 @@ namespace xskeleton_editor
                                               : pO->m_Review == xskeleton_desc::joint_review::NEEDS_REVIEW ? "needs review (changed since)" : "pending");
 
             static constexpr const char* Geos[] = { "Free", "Fixed", "Hinge", "Ball" };
+            static constexpr const char* GeoLabels[] = { "None (moves freely)", "Fixed", "Hinge", "Ball" };      // (None is a choice the user makes; the command keeps Free)
             int Geo = int(L.m_Type);
-            if (ImGui::Combo("Shape", &Geo, Geos, 4) && Geo != int(L.m_Type)) JointCommand(std::format("JointSet -Bone {} -Geometry {}{}", xeditor::Quote(Name), Geos[Geo], Mir));
+            if (ImGui::Combo("Shape", &Geo, GeoLabels, 4) && Geo != int(L.m_Type)) JointCommand(std::format("JointSet -Bone {} -Geometry {}{}", xeditor::Quote(Name), Geos[Geo], Mir));
 
             // the numbers (degrees), kept while one is edited and sent as one JointSet when the edit ends
             constexpr float D = 57.29578f;
@@ -3359,14 +3360,16 @@ namespace xskeleton_editor
             if (ImGui::CollapsingHeader("Whole skeleton (profile, display, analyze clips)###whole"))
             {
             {
-                static constexpr const char* Profiles[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3" };
+                static constexpr const char* Profiles[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3", "Humanoid v4" };
                 int Pf = int(xskeleton_joints::EffectiveProfile(*pDesc));
                 ImGui::SetNextItemWidth(140);
-                ImGui::BeginDisabled(!bOn); const bool bPick = ImGui::Combo("Profile", &Pf, Profiles, 4); ImGui::EndDisabled();
+                ImGui::BeginDisabled(!bOn); const bool bPick = ImGui::Combo("Profile", &Pf, Profiles, 5); ImGui::EndDisabled();
                 if (bPick && Pf != int(pDesc->m_JointProfile)) JointCommand(std::format("JointLimits -Profile \"{}\"", Profiles[Pf]));
                 if (ImGui::IsItemHovered()) xeditor::hint::Text(bOn ? "The preset the joints without an override take, pinned when limits were turned on: a newer preset never changes this skeleton by itself. Changing it says how many joints change (one undo step)." : "Limits are off: the preview follows the newest preset. Turning limits on pins it.");
             }
             ImGui::Text("Preset %d   Overrides %d   Reviewed %d", m_JointRes.m_nPreset, m_JointRes.m_nOverride, nReviewed);
+            ImGui::TextDisabled("Generic (review) %d   Driven helpers %d   No limit %d", m_JointRes.m_nGeneric, m_JointRes.m_nDriven, m_JointRes.m_nUnspecified);
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("Generic: a soft default on a bone no preset knows (a tail, a skirt chain) - review it. Driven: a helper the rig moves (twist, sub, corrective) - no limit needed. No limit: nobody decided yet.");
             static constexpr const char* Filters[] = { "Selected", "Chain", "Needs attention", "All" };
             int F = int(m_JFilter);
             ImGui::SetNextItemWidth(160);
