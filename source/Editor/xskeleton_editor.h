@@ -26,7 +26,8 @@
 #include <tuple>
 
 #include <charconv>
-#include "plugins/xgeom_skin.plugin/source/Editor/xgeom_skin_editor_under.h"     // the skin under the bones (Test: a bad limit shows as a broken mesh, R174)
+#include "plugins/xgeom_skin.plugin/source/Editor/xgeom_skin_editor_under.h"
+#include "xskeleton_constraints_props.h"     // the Constraints panel as properties     // the skin under the bones (Test: a bad limit shows as a broken mesh, R174)
 #include <functional>
 #include <unordered_map>
 
@@ -513,6 +514,9 @@ namespace xskeleton_editor
         xeditor::camera_cmds                                    m_CameraCmds;
         view_settings                                           m_Settings;
         xeditor::inspector_panel                                m_SettingsInspector{ "Skeleton View" };
+        xeditor::inspector_panel                                m_ConstraintsInspector{ "Constraints" };
+        constraints_props                                       m_CProps;                   // (filled each frame, drawn by the inspector, read back: SyncConstraints / ApplyConstraints)
+        bool                                                    m_bCPCommitted = false;     // (no field is being edited: edits are applied when they end, not while dragging)
 
         xrsc::skeleton                                          m_Ref;
         std::string                                             m_ErrorMessage;
@@ -670,6 +674,7 @@ namespace xskeleton_editor
             , m_JointEdit      (m_Undo, *this)
         {
             m_SettingsInspector.BindObject(*xproperty::getObjectByType<view_settings>(), &m_Settings);
+            m_ConstraintsInspector.BindObject(*xproperty::getObjectByType<constraints_props>(), &m_CProps);
             m_bLastNormalize = m_Settings.m_bNormalizeSize;
 
             AddPanel("Skeleton View",      dock::left,   [this] { m_SettingsInspector.Show(); });
@@ -677,7 +682,7 @@ namespace xskeleton_editor
             AddPanel("Skeleton Viewport",  dock::center, [this] { RenderViewport(); }, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             AddPanel("Bone Hierarchy",     dock::right,  [this] { RenderHierarchy(); });
             AddPanel("Description",        dock::right,  [this] { m_DescriptorInspector.Show(); });
-            AddPanel("Constraints",        dock::right,  [this] { RenderJointsPanel(); });
+            AddPanel("Constraints",        dock::right,  [this] { RenderConstraintsPanel(); });
 
             m_bReady = pDevice && m_Scene.Init(*pDevice);
             Reload();
@@ -3151,6 +3156,215 @@ namespace xskeleton_editor
             if (m_bPoseSaved) { m_Settings.m_Pose = m_PoseBeforeJoints; m_bPoseSaved = false; }
         }
 
+        //----------------------------------------------------------------------------------------
+        // The Constraints panel through the shared inspector (properties, the editor's theme): Sync fills m_CProps, the inspector draws it,
+        // Apply turns what changed and the buttons pressed into the same commands as before. The custom Analyze clips block stays below
+        // it while open (a proposal list with its own checkboxes). RenderJointsPanel is the old hand-drawn panel, no longer shown.
+        //----------------------------------------------------------------------------------------
+        // the Analyze clips proposal (its own list with checkboxes): under the Constraints inspector while open
+        void RenderFitBlock() noexcept
+        {
+            using namespace xanimation;
+            if (ImGui::TreeNodeEx("Analyze clips (proposal)", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                if (m_FitSources.empty()) ImGui::TextDisabled("No package on this skeleton has evidence yet: compile a package that uses it.");
+                for (std::size_t s = 0; s < m_FitSources.size(); ++s)
+                {
+                    auto& S = m_FitSources[s];
+                    int nF = 0; std::string Clips; for (const auto& C : S.m_E.m_Clips) { nF += C.m_nFrames; Clips += (Clips.empty() ? "" : ", ") + C.m_Name; }
+                    ImGui::BeginDisabled(S.m_bStale);
+                    ImGui::Checkbox(std::format("{}: {} clip(s), {} frames{}###src{}", S.m_Package, S.m_E.m_Clips.size(), nF, S.m_bStale ? " (stale: recompile it)" : "", s).c_str(), &S.m_bUse);
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered()) xeditor::hint::Text(Clips.c_str());
+                }
+                ImGui::Checkbox("Include reviewed joints", &m_bFitIncludeReviewed);
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("Reviewed joints are protected by default: the clips may be wrong (a bad retarget) and widening would hide it.");
+                ImGui::SameLine();
+                if (ImGui::Button("Analyze")) m_JointMsg = FitAnalyze();
+                if (!m_FitRows.empty())
+                {
+                    ImGui::Text("%d frames; %d free joint(s) have nothing to widen", m_FitFrames, m_FitFree);
+                    // one block per joint (the panel is narrow: a table squeezed its text to one letter a line)
+                    for (std::size_t r = 0; r < m_FitRows.size(); ++r)
+                    {
+                        auto& Rw = m_FitRows[r];
+                        ImGui::PushID(int(r));
+                        ImGui::Separator();
+                        ImGui::BeginDisabled(Rw.m_bProtected || !Rw.m_bChanges); ImGui::Checkbox("##sel", &Rw.m_bSelected); ImGui::EndDisabled();
+                        ImGui::SameLine(); if (ImGui::Selectable(m_JNames[Rw.m_Bone].c_str(), SelectedJoint() == Rw.m_Bone, 0, ImVec2(ImGui::GetContentRegionAvail().x - 60, 0))) m_Selected = { Rw.m_Bone };
+                        if (Rw.m_iSrc >= 0) { ImGui::SameLine(); if (ImGui::SmallButton("Worst")) m_JointMsg = FitShowWorst(m_JNames[Rw.m_Bone]); if (ImGui::IsItemHovered()) xeditor::hint::Text("Shows the clip frame furthest outside the current limit as the test pose."); }
+                        ImGui::TextWrapped("now:  %s", xskeleton_joints::Describe(m_JointRes.m_Limits[Rw.m_Bone]).c_str());
+                        if (Rw.m_bChanges) ImGui::TextWrapped("to:   %s", xskeleton_joints::Describe(Rw.m_New).c_str());
+                        else ImGui::TextDisabled("no change: only samples the %s cannot hold - check its frame (Snap to clips)", m_JointRes.m_Limits[Rw.m_Bone].m_Type == joint_type::HINGE ? "hinge" : "limit");
+                        ImGui::TextDisabled("outside %d of %d (worst %.1f deg), %d distinct poses%s", Rw.m_Rep.m_nOutside, Rw.m_Rep.m_nSamples, Rw.m_Rep.m_WorstExcess / xskeleton_joints::deg_v, Rw.m_nCoverage, Rw.m_bProtected ? ", reviewed: protected" : "");
+                        if (Rw.m_Rep.m_nOffModel) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%d sample(s) the %s cannot hold (never promoted)", Rw.m_Rep.m_nOffModel, m_JointRes.m_Limits[Rw.m_Bone].m_Type == joint_type::HINGE ? "hinge" : "limit");
+                        ImGui::PopID();
+                    }
+                    ImGui::Separator();
+                    if (ImGui::Button("Apply selected")) m_JointMsg = FitApply();
+                    if (ImGui::IsItemHovered()) xeditor::hint::Text("The selected joints take the proposed limits (marked Fitted, with the packages they came from) as one undo step.");
+                }
+                ImGui::TreePop();
+            }
+        }
+
+        void RenderConstraintsPanel() noexcept
+        {
+            SyncConstraints();
+            m_ConstraintsInspector.Show();
+            m_bCPCommitted = !ImGui::IsAnyItemActive();      // (an edit is applied when it ends - a drag is not an undo step per frame)
+            ApplyConstraints();
+            if (m_bFitOpen) RenderFitBlock();
+        }
+
+        void SyncConstraints() noexcept
+        {
+            using namespace xanimation;
+            auto& C = m_CProps;
+            auto* pDesc = Desc();
+            C.m_bMode = m_bJointsMode; C.m_Message = m_JointMsg;
+            if (!pDesc || !UpdateJoints()) { C.m_Sel = {}; C.m_Sel.m_Bone = "(compile the skeleton to see its constraints)"; return; }
+            C.m_bLimitsOn = pDesc->m_JointLimits == xskeleton_desc::joint_limits_mode::ON;
+            C.m_Whole.m_Profile = static_cast<cp_profile>(int(xskeleton_joints::EffectiveProfile(*pDesc)));
+            int nReviewed = 0; for (const auto& O : pDesc->m_JointOverrides) nReviewed += O.m_Review == xskeleton_desc::joint_review::REVIEWED;
+            C.m_Whole.m_Counts  = std::format("preset {}, overrides {}, reviewed {}", m_JointRes.m_nPreset, m_JointRes.m_nOverride, nReviewed);
+            C.m_Whole.m_Counts2 = std::format("generic (review) {}, driven helpers {}, no limit {}", m_JointRes.m_nGeneric, m_JointRes.m_nDriven, m_JointRes.m_nUnspecified);
+            C.m_Whole.m_Show = static_cast<cp_show>(int(m_JFilter));
+            {
+                const auto Att = JointAttention();
+                C.m_Attention.resize(Att.size());
+                for (std::size_t i = 0; i < Att.size(); ++i) { auto& R = C.m_Attention[i]; R.m_Label = m_JNames[Att[i].m_Bone]; R.m_Detail = Att[i].m_Why; R.m_Bone = Att[i].m_Bone; R.m_bHasB = Att[i].m_bFrame; }
+            }
+            // the test
+            C.m_Test.m_bFeetPlanted = m_bPlantFeet; C.m_Test.m_DragAlong = static_cast<cp_drag>(m_PullAxis); C.m_Test.m_PinMode = static_cast<cp_pin>(m_PinMode);
+            C.m_Test.m_Result = !m_bTestPose ? std::string("(no test pose: drag the orange handle)") : m_PullNote.empty() ? std::string("test pose, not saved") : m_PullNote + (m_bPullHeld ? "  (held: change a limit and it solves again)" : "");
+            C.m_Test.m_Pins.resize(m_Pins.size());
+            for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = C.m_Test.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
+            C.m_Test.m_AtStop.resize(m_bTestPose ? m_AtLimit.size() : 0);
+            for (std::size_t i = 0; i < C.m_Test.m_AtStop.size(); ++i) { auto& R = C.m_Test.m_AtStop[i]; R.m_Label = m_JNames[std::size_t(m_AtLimit[i].first)]; R.m_Detail = m_AtLimit[i].second; R.m_Bone = m_AtLimit[i].first; R.m_bHasB = false; }
+            // the saved test poses (re-run when the limits changed)
+            if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
+            {
+                int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
+                C.m_Poses.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none saved") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
+                C.m_Poses.m_Rows.resize(pDesc->m_PoseChecks.size());
+                for (std::size_t i = 0; i < C.m_Poses.m_Rows.size(); ++i)
+                {
+                    auto& R = C.m_Poses.m_Rows[i]; const bool bPass = i < m_CheckRes.size() && m_CheckRes[i].m_bPass;
+                    R.m_Label = pDesc->m_PoseChecks[i].m_Name; R.m_Detail = (bPass ? "PASS: " : "FAIL: ") + (i < m_CheckRes.size() ? m_CheckRes[i].m_Note : std::string()); R.m_Index = int(i); R.m_bHasB = true;
+                }
+            }
+            // the selected bone
+            const int b = SelectedJoint();
+            auto& S = C.m_Sel;
+            S.m_bHas = b >= 0 && b < int(m_JNames.size());
+            if (!S.m_bHas) { S.m_Bone = "(click a bone in the view)"; S.m_OtherSide.clear(); S.m_Source.clear(); S.m_Review.clear(); S.m_bIncluding = false; return; }
+            const auto& L = m_JointRes.m_Limits[b];
+            std::vector<std::string_view> Views(m_JNames.begin(), m_JNames.end());
+            const int Other = FindMirrorBone(Views, b);
+            S.m_Bone = m_JNames[b]; S.m_OtherSide = Other >= 0 && Other != b ? m_JNames[Other] : std::string(); S.m_bSymmetry = m_bJointSymmetry;
+            S.m_Source = m_JointRes.m_Source[b];
+            const auto* pO = pDesc->findJointOverride(m_JNames[b]);
+            S.m_Review = !pO ? "not reviewed (from the profile)" : pO->m_Review == xskeleton_desc::joint_review::REVIEWED ? "reviewed" : pO->m_Review == xskeleton_desc::joint_review::NEEDS_REVIEW ? "needs review (changed since)" : "pending";
+            if (!ImGui::IsAnyItemActive())      // (never under a drag: the field the user moves keeps its value until the edit ends)
+            {
+                constexpr float D = 57.29578f;
+                S.m_Shape = static_cast<cp_shape>(int(L.m_Type));
+                S.m_Bend = { L.m_HingeMin * D, L.m_HingeMax * D }; S.m_ConeCentre = { L.m_SwingCy * D, L.m_SwingCz * D }; S.m_ConeRadius = { L.m_SwingRy * D, L.m_SwingRz * D }; S.m_Twist = { L.m_TwistCentre * D, L.m_TwistHalf * D };
+                S.m_AxisY = static_cast<cp_axis>(int(L.m_SwingY)); S.m_AxisZ = static_cast<cp_axis>(int(L.m_SwingZ)); S.m_AxisTwist = static_cast<cp_axis>(int(L.m_Twist));
+                S.m_Frame.m_Roll = m_JFrameRoll;
+            }
+            S.m_bIncluding = m_bJInclude && m_JIncludeBone == b;
+            S.m_Include = !S.m_bIncluding ? std::string() : m_bJIncludeValid ? xskeleton_joints::Describe(m_JIncludeProposal) + (m_JIncludeRep.m_nOffModel ? "  (this pose bends sideways: a hinge cannot hold it - Make it a ball)" : "") : std::string("pull the orange handle into the pose");
+            const bool bNeedsFrame = m_JointRes.m_Source[b].find("frame needs confirmation") != std::string::npos;
+            S.m_Frame.m_State = bNeedsFrame ? "needs confirmation" : (pO && pO->m_bFrameSet) ? "confirmed" : "suggested";
+            S.m_Frame.m_bPending = m_bJFramePending && m_JFrameBone == b;
+        }
+
+        void ApplyConstraints() noexcept
+        {
+            using namespace xanimation;
+            auto& C = m_CProps;
+            auto* pDesc = Desc();
+            if (C.m_bMode != m_bJointsMode) { m_bJointsMode = C.m_bMode; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
+            if (!pDesc || !UpdateJoints()) return;
+            if (C.m_bLimitsOn != (pDesc->m_JointLimits == xskeleton_desc::joint_limits_mode::ON)) m_JointMsg = JointCommand(std::format("JointLimits -Mode {}", C.m_bLimitsOn ? "On" : "Off"));
+            if (C.m_bLimitsOn && int(C.m_Whole.m_Profile) != int(pDesc->m_JointProfile))
+            { static constexpr const char* Pn[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3", "Humanoid v4" }; m_JointMsg = JointCommand(std::format("JointLimits -Profile \"{}\"", Pn[int(C.m_Whole.m_Profile) % 5])); }
+            m_JFilter = static_cast<joint_filter>(int(C.m_Whole.m_Show));
+            if (std::exchange(C.m_Whole.m_bAnalyze, false)) { FitLoadSources(); m_FitRows.clear(); m_bFitOpen = true; }
+            for (auto& R : C.m_Attention)
+            {
+                if (std::exchange(R.m_bA, false)) m_Selected = { R.m_Bone };
+                if (std::exchange(R.m_bB, false)) { const auto& Fq = m_JointRes.m_Limits[R.m_Bone].m_Frame; m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"", xeditor::Quote(m_JNames[R.m_Bone]), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W)); }
+            }
+            // the test
+            auto& T = C.m_Test;
+            if (T.m_bFeetPlanted != m_bPlantFeet) { m_bPlantFeet = T.m_bFeetPlanted; m_bPullResolve = m_bPullHeld; }
+            m_PullAxis = int(T.m_DragAlong); m_PinMode = int(T.m_PinMode);
+            if (std::exchange(T.m_bPin, false))
+            {
+                const int bs = SelectedJoint();
+                m_JointMsg = std::any_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == bs; }) ? UnpinBone(bs) : PinBone(bs, m_PinMode);
+            }
+            if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
+            if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
+            for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
+            // the saved test poses
+            if (std::exchange(C.m_Poses.m_bSave, false)) m_JointMsg = SaveCheck("");
+            for (auto& R : C.m_Poses.m_Rows)
+            {
+                if (R.m_Index < 0 || R.m_Index >= int(pDesc->m_PoseChecks.size())) continue;
+                if (std::exchange(R.m_bA, false)) { const auto Ck = pDesc->m_PoseChecks[std::size_t(R.m_Index)]; ApplyCheck(Ck); m_JointMsg = "showing test pose " + Ck.m_Name; }
+                if (std::exchange(R.m_bB, false)) { m_JointMsg = DeleteCheck(R.m_Label); break; }
+            }
+            // the selected bone
+            auto& S = C.m_Sel;
+            const int b = SelectedJoint();
+            if (!S.m_bHas || b < 0 || b >= int(m_JNames.size())) return;
+            const auto& L = m_JointRes.m_Limits[b];
+            const auto& Name = m_JNames[b];
+            m_bJointSymmetry = S.m_bSymmetry;
+            const bool bSym = m_bJointSymmetry && !S.m_OtherSide.empty();
+            const std::string Mir = bSym ? " -Mirror 1" : "";
+            constexpr float D = 57.29578f;
+            auto Diff = [](float a, float b) { return std::abs(a - b) > 1e-3f; };
+            if (m_bCPCommitted)
+            {
+                static constexpr const char* Geos[] = { "Free", "Fixed", "Hinge", "Ball" };
+                static constexpr const char* Ax[]   = { "Free", "Limited", "Locked" };
+                if (int(S.m_Shape) != int(L.m_Type)) m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Geometry {}{}", xeditor::Quote(Name), Geos[int(S.m_Shape) & 3], Mir));
+                else if (L.m_Type == joint_type::HINGE && (Diff(S.m_Bend.m_X, L.m_HingeMin * D) || Diff(S.m_Bend.m_Y, L.m_HingeMax * D)))
+                    m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Hinge \"{} {}\"{}", xeditor::Quote(Name), S.m_Bend.m_X, S.m_Bend.m_Y, Mir));
+                else if (L.m_Type == joint_type::BALL)
+                {
+                    if (Diff(S.m_ConeCentre.m_X, L.m_SwingCy * D) || Diff(S.m_ConeCentre.m_Y, L.m_SwingCz * D) || Diff(S.m_ConeRadius.m_X, L.m_SwingRy * D) || Diff(S.m_ConeRadius.m_Y, L.m_SwingRz * D))
+                        m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Swing \"{} {} {} {}\"{}", xeditor::Quote(Name), S.m_ConeCentre.m_X, S.m_ConeCentre.m_Y, S.m_ConeRadius.m_X, S.m_ConeRadius.m_Y, Mir));
+                    else if (Diff(S.m_Twist.m_X, L.m_TwistCentre * D) || Diff(S.m_Twist.m_Y, L.m_TwistHalf * D))
+                        m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Twist \"{} {}\"{}", xeditor::Quote(Name), S.m_Twist.m_X, S.m_Twist.m_Y, Mir));
+                    else if (int(S.m_AxisY) != int(L.m_SwingY) || int(S.m_AxisZ) != int(L.m_SwingZ) || int(S.m_AxisTwist) != int(L.m_Twist))
+                        m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Axes \"{} {} {}\"{}", xeditor::Quote(Name), Ax[int(S.m_AxisY) % 3], Ax[int(S.m_AxisZ) % 3], Ax[int(S.m_AxisTwist) % 3], Mir));
+                }
+                if (Diff(S.m_Frame.m_Roll, m_JFrameRoll))
+                { m_JFrameRoll = S.m_Frame.m_Roll; m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = (L.m_Frame * details::AxisAngle(details::AxX, m_JFrameRoll / D)).NormalizeCopy(); }
+            }
+            if (std::exchange(S.m_bIncludeStart, false)) { m_bJInclude = true; m_bJIncludeBall = false; m_JIncludeBone = b; m_bTestPose = false; m_PullNote.clear(); }
+            if (std::exchange(S.m_bIncludeAccept, false) && m_bJIncludeValid) m_JointMsg = IncludeAccept(bSym);
+            if (std::exchange(S.m_bIncludeBall, false)) m_bJIncludeBall = true;
+            if (std::exchange(S.m_bIncludeCancel, false)) { m_bJInclude = m_bJIncludeBall = false; m_bTestPose = false; m_PullNote.clear(); m_JointKey.clear(); }
+            if (std::exchange(S.m_bCheck, false) && m_JCheckT < 0) { m_JCheckT = 0; m_JCheckBone = b; }
+            if (std::exchange(S.m_bReviewed, false)) { m_JointMsg = JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(Name), Mir)); m_JCheckT = -1; m_JCheckLabel.clear(); }
+            if (std::exchange(S.m_bReset, false)) m_JointMsg = JointCommand(std::format("JointReset -Bone {}{}", xeditor::Quote(Name), Mir));
+            if (std::exchange(S.m_bMirror, false) && !S.m_OtherSide.empty()) MirrorJoint(Name);
+            auto& F = S.m_Frame;
+            if (std::exchange(F.m_bConfirm, false)) { const auto& Fq = L.m_Frame; m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"{}", xeditor::Quote(Name), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W, Mir)); }
+            if (std::exchange(F.m_bSnapPose, false)) { xmath::fquat Fq; if (FrameFromPoseBend(b, Fq)) { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = Fq; } else m_JointMsg = "Snap to the pose's bend: pull the chain so this joint is clearly bent first (more than 3 degrees)"; }
+            if (std::exchange(F.m_bSnapClips, false)) { xmath::fquat Fq; if (FrameFromClips(b, Fq)) { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = Fq; } else m_JointMsg = "Snap to clips: no package on this skeleton moves this joint enough to say its bend axis"; }
+            if (std::exchange(F.m_bTurnRange, false) && m_bJFramePending) ApplyFrame(false, bSym);
+            if (std::exchange(F.m_bKeepRange, false) && m_bJFramePending) ApplyFrame(true, bSym);
+            if (std::exchange(F.m_bCancel, false)) { m_bJFramePending = false; m_JFrameRoll = 0; }
+        }
+
         void RenderJointsPanel() noexcept
         {
             using namespace xanimation;
@@ -3434,46 +3648,7 @@ namespace xskeleton_editor
             // Analyze clips (J4): a proposal from what the packages on this skeleton do - nothing changes until Apply
             if (ImGui::Button("Analyze clips...")) { FitLoadSources(); m_FitRows.clear(); m_bFitOpen = true; }
             if (ImGui::IsItemHovered()) xeditor::hint::Text("Looks at what the animation packages on this skeleton do with each joint and proposes wider limits where the clips go further. It only proposes: nothing changes until you Apply.");
-            if (m_bFitOpen && ImGui::CollapsingHeader("Analyze clips###fit", ImGuiTreeNodeFlags_DefaultOpen))
-            {
-                if (m_FitSources.empty()) ImGui::TextDisabled("No package on this skeleton has evidence yet: compile a package that uses it.");
-                for (std::size_t s = 0; s < m_FitSources.size(); ++s)
-                {
-                    auto& S = m_FitSources[s];
-                    int nF = 0; std::string Clips; for (const auto& C : S.m_E.m_Clips) { nF += C.m_nFrames; Clips += (Clips.empty() ? "" : ", ") + C.m_Name; }
-                    ImGui::BeginDisabled(S.m_bStale);
-                    ImGui::Checkbox(std::format("{}: {} clip(s), {} frames{}###src{}", S.m_Package, S.m_E.m_Clips.size(), nF, S.m_bStale ? " (stale: recompile it)" : "", s).c_str(), &S.m_bUse);
-                    ImGui::EndDisabled();
-                    if (ImGui::IsItemHovered()) xeditor::hint::Text(Clips.c_str());
-                }
-                ImGui::Checkbox("Include reviewed joints", &m_bFitIncludeReviewed);
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("Reviewed joints are protected by default: the clips may be wrong (a bad retarget) and widening would hide it.");
-                ImGui::SameLine();
-                if (ImGui::Button("Analyze")) m_JointMsg = FitAnalyze();
-                if (!m_FitRows.empty())
-                {
-                    ImGui::Text("%d frames; %d free joint(s) have nothing to widen", m_FitFrames, m_FitFree);
-                    // one block per joint (the panel is narrow: a table squeezed its text to one letter a line)
-                    for (std::size_t r = 0; r < m_FitRows.size(); ++r)
-                    {
-                        auto& Rw = m_FitRows[r];
-                        ImGui::PushID(int(r));
-                        ImGui::Separator();
-                        ImGui::BeginDisabled(Rw.m_bProtected || !Rw.m_bChanges); ImGui::Checkbox("##sel", &Rw.m_bSelected); ImGui::EndDisabled();
-                        ImGui::SameLine(); if (ImGui::Selectable(m_JNames[Rw.m_Bone].c_str(), SelectedJoint() == Rw.m_Bone, 0, ImVec2(ImGui::GetContentRegionAvail().x - 60, 0))) m_Selected = { Rw.m_Bone };
-                        if (Rw.m_iSrc >= 0) { ImGui::SameLine(); if (ImGui::SmallButton("Worst")) m_JointMsg = FitShowWorst(m_JNames[Rw.m_Bone]); if (ImGui::IsItemHovered()) xeditor::hint::Text("Shows the clip frame furthest outside the current limit as the test pose."); }
-                        ImGui::TextWrapped("now:  %s", xskeleton_joints::Describe(m_JointRes.m_Limits[Rw.m_Bone]).c_str());
-                        if (Rw.m_bChanges) ImGui::TextWrapped("to:   %s", xskeleton_joints::Describe(Rw.m_New).c_str());
-                        else ImGui::TextDisabled("no change: only samples the %s cannot hold - check its frame (Snap to clips)", m_JointRes.m_Limits[Rw.m_Bone].m_Type == joint_type::HINGE ? "hinge" : "limit");
-                        ImGui::TextDisabled("outside %d of %d (worst %.1f deg), %d distinct poses%s", Rw.m_Rep.m_nOutside, Rw.m_Rep.m_nSamples, Rw.m_Rep.m_WorstExcess / xskeleton_joints::deg_v, Rw.m_nCoverage, Rw.m_bProtected ? ", reviewed: protected" : "");
-                        if (Rw.m_Rep.m_nOffModel) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%d sample(s) the %s cannot hold (never promoted)", Rw.m_Rep.m_nOffModel, m_JointRes.m_Limits[Rw.m_Bone].m_Type == joint_type::HINGE ? "hinge" : "limit");
-                        ImGui::PopID();
-                    }
-                    ImGui::Separator();
-                    if (ImGui::Button("Apply selected")) m_JointMsg = FitApply();
-                    if (ImGui::IsItemHovered()) xeditor::hint::Text("The selected joints take the proposed limits (marked Fitted, with the packages they came from) as one undo step.");
-                }
-            }
+            if (m_bFitOpen) RenderFitBlock();
 
             }
         }
