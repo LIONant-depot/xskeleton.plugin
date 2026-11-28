@@ -609,7 +609,6 @@ namespace xskeleton_editor
         std::vector<check_result>                               m_CheckRes; bool m_bChecksStale = true; std::string m_CheckJointState;     // (the saved test poses' last run, and the joint state it ran on)      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
         bool                                                    m_bSwivel = false, m_bSwiveling = false, m_bSwivelHover = false;     // the elbow/knee handle (the inventory's first gap: every competitor has a pole)
         xmath::fvec3                                            m_SwivelTargetView{}, m_SwivelPlane{};
-        std::string                                             m_SelRowName;           // a selected tree row that has no compiled bone (see SelectSourceRow)
         float                                                   m_PullTwist = 0;            // the pull handle's twist about the limb (radians; 0: position only) - its ring (Tomas 2026-11-28: "the IK handle has no concept of twisting")
         bool                                                    m_bTwisting = false, m_bTwistHover = false; float m_TwistLastA = 0;
         std::vector<int>                                        m_FeetCache; int m_FeetHips = -1; std::size_t m_FeetFor = 0;     // (the feet found for this skeleton: PullFeet)
@@ -1359,21 +1358,6 @@ namespace xskeleton_editor
             if (Width > Box) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (Width - Box) * 0.5f);
         }
 
-        // A row with no compiled bone (folded at compile, pending delete, dropped as an unused rig bone) selected: it stays highlighted, the
-        // view selects its nearest compiled ancestor, and the message says what the bone is and why it is not in the compiled skeleton
-        void SelectSourceRow(int iRow) noexcept
-        {
-            if (iRow < 0 || iRow >= int(m_BoneRows.size())) return;
-            const auto& R = m_BoneRows[std::size_t(iRow)];
-            int a = R.m_iParent; while (a >= 0 && m_BoneRows[std::size_t(a)].m_iBone < 0) a = m_BoneRows[std::size_t(a)].m_iParent;
-            if (a >= 0) Select(m_BoneRows[std::size_t(a)].m_iBone, false, false);
-            m_SelRowName = R.m_Name;
-            const auto* pD = Desc();
-            const auto* pO = pD ? FindBoneOverride(const_cast<xskeleton_desc::descriptor&>(*pD).m_RootBone, R.m_Name) : nullptr;
-            const char* pWhy = pO && pO->m_bDeleteBone ? "marked Delete" : (pD && pD->m_bDropUnusedRig) ? "dropped as an unused rig bone (DropUnusedRig is on), or folded" : "folded into the joints below it at compile";
-            m_JointMsg = std::format("{}: not in the compiled skeleton ({}){}", R.m_Name, pWhy, a >= 0 ? std::format(" - the view selects its parent {}", m_BoneRows[std::size_t(a)].m_Name) : std::string());
-        }
-
         // The rows of the shared bone tree (xskeleton_bone_tree.h) from the source hierarchy: folded and pending-delete bones stay visible
         void BuildBoneRows(const xskeleton::skeleton& Skeleton, const std::unordered_map<std::string, int>& Compiled, const xskeleton_desc::details::bone& Node, int iParent, int ParentLOD) noexcept
         {
@@ -1582,9 +1566,7 @@ namespace xskeleton_editor
                 if (iLayer >= 0) ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, 70.0f);
                 ImGui::TableHeadersRow();
                 xskeleton_editor::bone_tree::hooks H;
-                H.m_Select    = [this](int iBone, bool bCtrl, bool bShift) { m_SelRowName.clear(); Select(iBone, bCtrl, bShift); };
-                H.m_SelectRow = [this](int iRow) { SelectSourceRow(iRow); };
-                H.m_RowSelected = [this](int iRow) { return iRow >= 0 && iRow < int(m_BoneRows.size()) && !m_SelRowName.empty() && m_BoneRows[std::size_t(iRow)].m_Name == m_SelRowName; };
+                H.m_Select    = [this](int iBone, bool bCtrl, bool bShift) { Select(iBone, bCtrl, bShift); };
                 H.m_HideLabel = [this](int Row) { return m_RenamingBone == m_BoneRows[Row].m_Name; };
                 H.m_AfterItem = [&](int Row, bool) { BoneRowExtras(*pSkeleton, Row, iLayer, Pending); };
                 H.m_BeforeItem = [&](int Row) { BoneRowKind(*pSkeleton, Row, Pending); };
