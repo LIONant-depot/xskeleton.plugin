@@ -74,7 +74,7 @@ namespace xskeleton_editor
 
         XPROPERTY_DEF
         ( "SkeletonView", view_settings
-        , obj_member<"TestJoints",          &view_settings::m_bTestJoints, member_help<"Test the joints: click a bone, drag the orange handle - the skin follows and the joints stop at their limits. Off: the pose goes back (limits stay as edited)">>
+        , obj_member<"TestJoints",          &view_settings::m_bTestJoints, member_help<"Test the constraints: click a bone, drag the orange handle - the skin follows and the joints stop at their limits. Off: the pose goes back (limits stay as edited)">>
         , obj_member<"Pose",                &view_settings::m_Pose, member_enum_span<pose_mode_v> >
         , obj_member<"AlwaysShowNames",     &view_settings::m_bAlwaysShowNames >
         , obj_member<"ResizeSkeletonTo1m",  &view_settings::m_bNormalizeSize >
@@ -82,7 +82,7 @@ namespace xskeleton_editor
         , obj_member<"ActiveLayer",         &view_settings::m_ActiveLayer, member_help<"The mask layer (by name) whose weights the hierarchy shows; empty shows none.">>
         , obj_member<"BoneKinds",           &view_settings::m_KindCounts, member_flags<flags::SHOW_READONLY>, member_help<"How many bones of each kind (R170): set a bone's Kind in its descriptor entry when Auto gets it wrong">>
         , obj_member<"HideRig",             &view_settings::m_bHideRig, member_help<"Rig bones (controls: no vertices, children) are not drawn">>
-        , obj_member<"PreviewSkin",         &view_settings::m_PreviewSkin, member_help<"A skin drawn under the bones and posed with them (Joints mode's test pose): a limit that breaks the mesh shows. Editor only">>
+        , obj_member<"PreviewSkin",         &view_settings::m_PreviewSkin, member_help<"A skin drawn under the bones and posed with them (Constraints mode's test pose): a limit that breaks the mesh shows. Editor only">>
         , obj_member<"ShowSkin",            &view_settings::m_bShowSkin, member_help<"Draw the PreviewSkin under the bones">>
         , obj_member<"HideVirtual",         &view_settings::m_bHideVirtual, member_help<"Virtual bones (no animation data) are not drawn">>
         )
@@ -662,7 +662,7 @@ namespace xskeleton_editor
             AddPanel("Skeleton Viewport",  dock::center, [this] { RenderViewport(); }, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             AddPanel("Bone Hierarchy",     dock::right,  [this] { RenderHierarchy(); });
             AddPanel("Description",        dock::right,  [this] { m_DescriptorInspector.Show(); });
-            AddPanel("Joints",             dock::right,  [this] { RenderJointsPanel(); });
+            AddPanel("Constraints",        dock::right,  [this] { RenderJointsPanel(); });
 
             m_bReady = pDevice && m_Scene.Init(*pDevice);
             Reload();
@@ -2397,7 +2397,7 @@ namespace xskeleton_editor
                 m_JCheckLabel = std::format("Checking {} ({}/{}): {}", m_JNames[m_JCheckBone], Ph + 1, nAxes + 1, m_JCheckLabel);
             }
             else if (Ph == nAxes) m_JCheckLabel = std::format("Checking {} ({}/{}): the other side (ghost) should mirror it", m_JNames[m_JCheckBone], nAxes + 1, nAxes + 1);
-            else { m_JCheckT = -2; m_bTestPose = false; m_JCheckLabel = std::format("Did {} look right? Mark it reviewed in the Joints panel.", m_JNames[m_JCheckBone]); }
+            else { m_JCheckT = -2; m_bTestPose = false; m_JCheckLabel = std::format("Did {} look right? Mark it reviewed in the Constraints panel.", m_JNames[m_JCheckBone]); }
         }
 
         // a limit's shape: a ball's swing ring (spokes) and twist arc, a hinge's arc; dashed while not reviewed
@@ -2529,9 +2529,9 @@ namespace xskeleton_editor
                 pDraw->AddRectFilled(ImVec2(P.x - 3, P.y - 2), ImVec2(P.x + Sz.x + 3, P.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f);
                 pDraw->AddText(P, Col, S.c_str());
             };
-            const auto Status = std::format("Joints - limits {} - {}", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
+            const auto Status = std::format("Constraints - limits {} - {}", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
                                            , m_bJInclude ? "INCLUDE THIS POSE: pull the chain; only this joint's limit is lifted (Include / Cancel in the panel)"
-                                           : m_bTestPose ? "preview pose, not saved (Reset pose in the Joints panel)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
+                                           : m_bTestPose ? "preview pose, not saved (Reset test pose in the Constraints panel)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
             Text(ImVec2(Min.x + 8, Min.y + 8), IM_COL32(255, 230, 150, 255), Status);
             if (m_JCheckT != -1 && !m_JCheckLabel.empty()) Text(ImVec2(Min.x + 8, Min.y + 30), IM_COL32(170, 230, 255, 255), m_JCheckLabel);
 
@@ -2872,13 +2872,13 @@ namespace xskeleton_editor
         void RenderJointsPanel() noexcept
         {
             using namespace xanimation;
-            if (ImGui::Checkbox("Joints mode", &m_bJointsMode))
+            if (ImGui::Checkbox("Constraints mode", &m_bJointsMode))
             {
                 if (m_bJointsMode) EnterJoints(); else LeaveJoints();
             }
-            if (ImGui::IsItemHovered()) xeditor::hint::Text("Shows the selected joint's allowed range on the bone: drag its handles to change it, pull the orange handle to test it. The test pose is never saved.");
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("Shows the selected bone's constraint (its allowed range) on the bone: drag its handles to change it, pull the orange handle to test it. The test pose is never saved.");
             auto* pDesc = Desc();
-            if (!pDesc || !UpdateJoints()) { ImGui::TextDisabled("Compile the skeleton to see its joints."); return; }
+            if (!pDesc || !UpdateJoints()) { ImGui::TextDisabled("Compile the skeleton to see its constraints."); return; }
 
             const bool bOn = pDesc->m_JointLimits == xskeleton_desc::joint_limits_mode::ON;
             int nReviewed = 0;
@@ -2886,6 +2886,197 @@ namespace xskeleton_editor
             ImGui::Text("Limits: %s", bOn ? "On" : "Off (what you see is a preview)");
             ImGui::SameLine();
             if (ImGui::SmallButton(bOn ? "Turn off" : "Turn on")) JointCommand(std::format("JointLimits -Mode {}", bOn ? "Off" : "On"));
+            if (!m_JointMsg.empty()) ImGui::TextWrapped("%s", m_JointMsg.c_str());
+            {
+                const int bSel = SelectedJoint();
+                const bool bHasSel = bSel >= 0 && bSel < int(m_JNames.size());
+                if (ImGui::CollapsingHeader(bHasSel ? std::format("Selected: {}###sel", m_JNames[bSel]).c_str() : "Selected: (none)###sel", ImGuiTreeNodeFlags_DefaultOpen))
+                    [&] {
+            const int b = SelectedJoint();
+            if (b < 0 || b >= int(m_JNames.size())) { ImGui::TextDisabled("Click a bone in the view to see and edit its constraint."); return; }
+            const auto& L = m_JointRes.m_Limits[b];
+            const auto& Name = m_JNames[b];
+            std::vector<std::string_view> Views(m_JNames.begin(), m_JNames.end());
+            const int Other = FindMirrorBone(Views, b);
+            if (Other >= 0 && Other != b) { ImGui::TextDisabled("Other side: %s", m_JNames[Other].c_str()); ImGui::SameLine(); ImGui::Checkbox("Symmetry", &m_bJointSymmetry); if (ImGui::IsItemHovered()) xeditor::hint::Text("On: every limit edit here is mirrored onto %s too", m_JNames[Other].c_str()); if (m_bJointSymmetry) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.6f, 0.85f, 1, 1), "edits both sides"); } }
+            const bool bSym = m_bJointSymmetry && Other >= 0 && Other != b;
+            const std::string Mir = bSym ? " -Mirror 1" : "";
+            const xskeleton_desc::joint_override* pO = pDesc->findJointOverride(Name);
+            const bool bNeedsFrameAny = m_JointRes.m_Source[b].find("frame needs confirmation") != std::string::npos;
+            ImGui::TextDisabled("Source: %s", m_JointRes.m_Source[b].c_str());
+            ImGui::TextDisabled("Review: %s", !pO ? "not reviewed (resolved from the profile)" : pO->m_Review == xskeleton_desc::joint_review::REVIEWED ? "reviewed"
+                                              : pO->m_Review == xskeleton_desc::joint_review::NEEDS_REVIEW ? "needs review (changed since)" : "pending");
+
+            static constexpr const char* Geos[] = { "Free", "Fixed", "Hinge", "Ball" };
+            int Geo = int(L.m_Type);
+            if (ImGui::Combo("Shape", &Geo, Geos, 4) && Geo != int(L.m_Type)) JointCommand(std::format("JointSet -Bone {} -Geometry {}{}", xeditor::Quote(Name), Geos[Geo], Mir));
+
+            // the numbers (degrees), kept while one is edited and sent as one JointSet when the edit ends
+            constexpr float D = 57.29578f;
+            if (m_JEditBone != b || !ImGui::IsAnyItemActive())
+            {
+                m_JEditBone = b;
+                m_JEdit[0] = L.m_HingeMin * D; m_JEdit[1] = L.m_HingeMax * D;
+                m_JEdit[2] = L.m_SwingCy * D; m_JEdit[3] = L.m_SwingCz * D; m_JEdit[4] = L.m_SwingRy * D; m_JEdit[5] = L.m_SwingRz * D;
+                m_JEdit[6] = L.m_TwistCentre * D; m_JEdit[7] = L.m_TwistHalf * D;
+            }
+            if (L.m_Type == joint_type::HINGE)
+            {
+                ImGui::DragFloat2("Bend range (min, max deg)", &m_JEdit[0], 0.5f, -180, 180, "%.1f");
+                if (ImGui::IsItemDeactivatedAfterEdit()) JointCommand(std::format("JointSet -Bone {} -Hinge \"{} {}\"{}", xeditor::Quote(Name), m_JEdit[0], m_JEdit[1], Mir));
+            }
+            if (L.m_Type == joint_type::BALL)
+            {
+                ImGui::DragFloat2("Cone centre (y, z deg)", &m_JEdit[2], 0.5f, -180, 180, "%.1f");
+                const bool b1 = ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::DragFloat2("Cone radius (y, z deg)", &m_JEdit[4], 0.5f, 0, 179, "%.1f");
+                const bool b2 = ImGui::IsItemDeactivatedAfterEdit();
+                if (b1 || b2) JointCommand(std::format("JointSet -Bone {} -Swing \"{} {} {} {}\"{}", xeditor::Quote(Name), m_JEdit[2], m_JEdit[3], m_JEdit[4], m_JEdit[5], Mir));
+                ImGui::DragFloat2("Twist (centre, +- deg)", &m_JEdit[6], 0.5f, -180, 180, "%.1f");
+                if (ImGui::IsItemDeactivatedAfterEdit()) JointCommand(std::format("JointSet -Bone {} -Twist \"{} {}\"{}", xeditor::Quote(Name), m_JEdit[6], m_JEdit[7], Mir));
+                static constexpr const char* Axes[] = { "Free", "Limited", "Locked" };
+                int A[3] = { int(L.m_SwingY), int(L.m_SwingZ), int(L.m_Twist) };
+                bool bAx = false;
+                const float Wc = std::max(60.0f, (ImGui::GetContentRegionAvail().x - 3 * 52.0f) / 3.0f);      // (each axis named beside its own box: the joined label was cut off)
+                ImGui::TextUnformatted("Cone y"); ImGui::SameLine(); ImGui::SetNextItemWidth(Wc); bAx |= ImGui::Combo("##sy", &A[0], Axes, 3); ImGui::SameLine();
+                ImGui::TextUnformatted("z"); ImGui::SameLine(); ImGui::SetNextItemWidth(Wc); bAx |= ImGui::Combo("##sz", &A[1], Axes, 3); ImGui::SameLine();
+                ImGui::TextUnformatted("Twist"); ImGui::SameLine(); ImGui::SetNextItemWidth(Wc); bAx |= ImGui::Combo("##tw", &A[2], Axes, 3);
+                if (bAx) JointCommand(std::format("JointSet -Bone {} -Axes \"{} {} {}\"{}", xeditor::Quote(Name), Axes[A[0]], Axes[A[1]], Axes[A[2]], Mir));
+            }
+
+            // Include this pose
+            ImGui::Separator();
+            if (!m_bJInclude || m_JIncludeBone != b)
+            {
+                if (ImGui::Button("Include a pose...")) { m_bJInclude = true; m_bJIncludeBall = false; m_JIncludeBone = b; m_bTestPose = false; m_PullNote.clear(); }
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("Pull the chain (orange handle) into the pose this joint should allow: only this joint's limit is lifted. The limit then grows just enough to include it; Include or Cancel.");
+            }
+            else
+            {
+                ImGui::TextColored(ImVec4(1, 0.85f, 0.4f, 1), "Include a pose: pull the orange handle");
+                if (m_bJIncludeValid)
+                {
+                    ImGui::TextWrapped("Proposed: %s", xskeleton_joints::Describe(m_JIncludeProposal).c_str());
+                    if (m_JIncludeRep.m_nOffModel && L.m_Type == joint_type::HINGE && !m_bJIncludeBall)
+                    {
+                        ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "This pose bends sideways: a hinge cannot hold it.");
+                        if (ImGui::SmallButton("Make it a ball")) m_bJIncludeBall = true;
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("A separate, explicit change: the joint becomes a ball (swing in two axes and twist) fitted to its hinge range and this pose.");
+                    }
+                }
+                ImGui::BeginDisabled(!m_bJIncludeValid);
+                if (ImGui::Button("Include")) IncludeAccept(bSym);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel##include")) { m_bJInclude = m_bJIncludeBall = false; m_bTestPose = false; m_PullNote.clear(); m_JointKey.clear(); }
+            }
+
+            // the frame (advanced: most joints keep the suggested one)
+            ImGui::Separator();
+            if (ImGui::TreeNodeEx("Frame (the axes the limit is measured in)", bNeedsFrameAny ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+            {
+                const bool bNeedsFrame = m_JointRes.m_Source[b].find("frame needs confirmation") != std::string::npos;
+                ImGui::Text("Frame: %s", bNeedsFrame ? "needs confirmation" : (pO && pO->m_bFrameSet) ? "confirmed" : "suggested");
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("x (red) runs along the bone, z (blue) is the axis a hinge bends about. If they look wrong, roll the frame or snap it to a bent test pose.");
+                if (bNeedsFrame) { ImGui::SameLine(); if (ImGui::SmallButton("Confirm frame")) { const auto& Fq = L.m_Frame; JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"{}", xeditor::Quote(Name), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W, Mir)); } }
+                ImGui::SetNextItemWidth(160);
+                if (ImGui::DragFloat("Roll frame (deg)", &m_JFrameRoll, 0.5f, -180, 180, "%.1f"))
+                { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = (L.m_Frame * details::AxisAngle(details::AxX, m_JFrameRoll / D)).NormalizeCopy(); }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Snap to the pose's bend"))
+                {
+                    xmath::fquat Fq;
+                    if (FrameFromPoseBend(b, Fq)) { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = Fq; m_JointMsg.clear(); }
+                    else m_JointMsg = "Snap to the pose's bend: pull the chain so this joint is clearly bent first (more than 3 degrees)";
+                }
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("Bend this joint with a test pull, then snap: the hinge axis (z) becomes the axis the pose bends about.");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Snap to clips"))
+                {
+                    xmath::fquat Fq;
+                    if (FrameFromClips(b, Fq)) { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = Fq; m_JointMsg.clear(); }
+                    else m_JointMsg = "Snap to clips: no package on this skeleton moves this joint enough to say its bend axis";
+                }
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("The hinge axis (z) becomes the axis this joint bends about in the clips of the packages on this skeleton.");
+                if (m_bJFramePending && m_JFrameBone == b)
+                {
+                    ImGui::TextWrapped("New frame: the orange outline turns the range with the frame, the dotted cyan one keeps the range where it is.");
+                    if (ImGui::Button("Turn the range with it")) ApplyFrame(false, bSym);
+                    ImGui::SameLine(); if (ImGui::Button("Keep the range")) ApplyFrame(true, bSym);
+                    ImGui::SameLine(); if (ImGui::Button("Cancel##frame")) { m_bJFramePending = false; m_JFrameRoll = 0; }
+                }
+                ImGui::TreePop();
+            }
+
+            // review
+            ImGui::Separator();
+            if (m_JCheckT == -2 && m_JCheckBone == b)
+            {
+                ImGui::TextColored(ImVec4(0.6f, 0.9f, 1, 1), "Did it look right?");
+                if (ImGui::Button("Yes - mark reviewed")) { JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(Name), Mir)); m_JCheckT = -1; m_JCheckLabel.clear(); }
+                ImGui::SameLine(); if (ImGui::Button("Not yet")) { m_JCheckT = -1; m_JCheckLabel.clear(); }
+            }
+            else
+            {
+                if (ImGui::Button(m_JCheckT >= 0 ? "Checking..." : "Check this joint")) { if (m_JCheckT < 0) { m_JCheckT = 0; m_JCheckBone = b; } }
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("Moves the joint through its whole range (parent held): bend, extend, twist, then shows the other side; then asks.");
+                ImGui::SameLine();
+                if (ImGui::Button("Mark reviewed")) JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(Name), Mir));
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("You looked at this joint (bend it, twist it, check the other side): its values are recorded as reviewed. A later change asks for a review again.");
+            }
+            if (ImGui::Button("Reset to Auto")) JointCommand(std::format("JointReset -Bone {}{}", xeditor::Quote(Name), Mir));
+            if (Other >= 0 && Other != b) { ImGui::SameLine(); if (ImGui::Button("Mirror to other side")) MirrorJoint(Name); }
+                    }();
+            }
+            if (ImGui::CollapsingHeader("Test (drag the orange handle; its ring twists)###test", ImGuiTreeNodeFlags_DefaultOpen))
+            {
+            if (ImGui::Checkbox("Feet planted", &m_bPlantFeet)) m_bPullResolve = m_bPullHeld;
+            if (ImGui::IsItemHovered()) xeditor::hint::Text(PullFeet().empty() ? "No legs found on this skeleton (by name or by shape): a pull moves the bone and two above it."
+                                                                               : "A pull moves the whole body: both feet stay where they are, the hips move, the spine and arm bend - every joint inside its limit.");
+            if (m_bTestPose)
+            {
+                ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Test pose - not saved");
+                if (!m_PullNote.empty())
+                {
+                    ImGui::TextColored(m_PullRep.m_Status == xanimation::ik_status::REACHED ? ImVec4(0.6f, 1, 0.6f, 1) : ImVec4(1, 0.65f, 0.55f, 1), "%s", m_PullNote.c_str());
+                    if (m_bPullHeld) { ImGui::SameLine(); ImGui::TextDisabled("(held: change a limit and it solves again)"); }
+                    for (const auto& [j, Face] : m_AtLimit)
+                    {
+                        ImGui::PushID(j);
+                        if (ImGui::Selectable(std::format("  {} - {}", m_JNames[std::size_t(j)], Face).c_str(), SelectedJoint() == j)) Select(j, false, false);
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("This joint is at its hard stop in the test pose. Click to select it and change its limit: the same pull solves again.");
+                        ImGui::PopID();
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Reset test pose")) { m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (the pose only: limits are never touched by it)
+            }
+            }
+            // the joints that need attention: click to select; a frame can be confirmed from here
+            const auto Att = JointAttention();
+            if (!m_JointRes.m_Errors.empty()) for (const auto& E : m_JointRes.m_Errors) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "%s", E.c_str());
+            if (!Att.empty() && ImGui::CollapsingHeader(std::format("Needs attention ({})###att", Att.size()).c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+            {
+                for (std::size_t i = 0; i < Att.size(); ++i)
+                {
+                    ImGui::PushID(int(i));
+                    if (ImGui::Selectable(std::format("{}  - {}", m_JNames[Att[i].m_Bone], Att[i].m_Why).c_str(), SelectedJoint() == Att[i].m_Bone, 0, ImVec2(ImGui::GetContentRegionAvail().x - 70, 0)))
+                    { m_Selected = { Att[i].m_Bone }; }
+                    if (Att[i].m_bFrame)
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Confirm"))
+                        {
+                            const auto& Fq = m_JointRes.m_Limits[Att[i].m_Bone].m_Frame;
+                            JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"", xeditor::Quote(m_JNames[Att[i].m_Bone]), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W));
+                        }
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("The frame drawn (x red along the bone, z blue the hinge axis) is right: keep it as is.");
+                    }
+                    ImGui::PopID();
+                }
+            }
+            if (ImGui::CollapsingHeader("Whole skeleton (profile, display, analyze clips)###whole"))
+            {
             {
                 static constexpr const char* Profiles[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3" };
                 int Pf = int(xskeleton_joints::EffectiveProfile(*pDesc));
@@ -2945,184 +3136,7 @@ namespace xskeleton_editor
                 }
             }
 
-            // the joints that need attention: click to select; a frame can be confirmed from here
-            const auto Att = JointAttention();
-            if (!m_JointRes.m_Errors.empty()) for (const auto& E : m_JointRes.m_Errors) ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "%s", E.c_str());
-            if (!Att.empty() && ImGui::CollapsingHeader(std::format("Needs attention ({})###att", Att.size()).c_str(), ImGuiTreeNodeFlags_DefaultOpen))
-            {
-                for (std::size_t i = 0; i < Att.size(); ++i)
-                {
-                    ImGui::PushID(int(i));
-                    if (ImGui::Selectable(std::format("{}  - {}", m_JNames[Att[i].m_Bone], Att[i].m_Why).c_str(), SelectedJoint() == Att[i].m_Bone, 0, ImVec2(ImGui::GetContentRegionAvail().x - 70, 0)))
-                    { m_Selected = { Att[i].m_Bone }; }
-                    if (Att[i].m_bFrame)
-                    {
-                        ImGui::SameLine();
-                        if (ImGui::SmallButton("Confirm"))
-                        {
-                            const auto& Fq = m_JointRes.m_Limits[Att[i].m_Bone].m_Frame;
-                            JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"", xeditor::Quote(m_JNames[Att[i].m_Bone]), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W));
-                        }
-                        if (ImGui::IsItemHovered()) xeditor::hint::Text("The frame drawn (x red along the bone, z blue the hinge axis) is right: keep it as is.");
-                    }
-                    ImGui::PopID();
-                }
             }
-            if (ImGui::Checkbox("Feet planted", &m_bPlantFeet)) m_bPullResolve = m_bPullHeld;
-            if (ImGui::IsItemHovered()) xeditor::hint::Text(PullFeet().empty() ? "No legs found on this skeleton (by name or by shape): a pull moves the bone and two above it."
-                                                                               : "A pull moves the whole body: both feet stay where they are, the hips move, the spine and arm bend - every joint inside its limit.");
-            if (m_bTestPose)
-            {
-                ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Test pose - not saved");
-                if (!m_PullNote.empty())
-                {
-                    ImGui::TextColored(m_PullRep.m_Status == xanimation::ik_status::REACHED ? ImVec4(0.6f, 1, 0.6f, 1) : ImVec4(1, 0.65f, 0.55f, 1), "%s", m_PullNote.c_str());
-                    if (m_bPullHeld) { ImGui::SameLine(); ImGui::TextDisabled("(held: change a limit and it solves again)"); }
-                    for (const auto& [j, Face] : m_AtLimit)
-                    {
-                        ImGui::PushID(j);
-                        if (ImGui::Selectable(std::format("  {} - {}", m_JNames[std::size_t(j)], Face).c_str(), SelectedJoint() == j)) Select(j, false, false);
-                        if (ImGui::IsItemHovered()) xeditor::hint::Text("This joint is at its hard stop in the test pose. Click to select it and change its limit: the same pull solves again.");
-                        ImGui::PopID();
-                    }
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Reset pose")) { m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (the pose only: limits are never touched by it)
-            }
-            ImGui::Separator();
-
-            const int b = SelectedJoint();
-            if (b < 0 || b >= int(m_JNames.size())) { ImGui::TextDisabled("Select one bone to see and edit its joint."); return; }
-            const auto& L = m_JointRes.m_Limits[b];
-            const auto& Name = m_JNames[b];
-            std::vector<std::string_view> Views(m_JNames.begin(), m_JNames.end());
-            const int Other = FindMirrorBone(Views, b);
-            ImGui::Text("%s", Name.c_str());
-            if (Other >= 0 && Other != b) { ImGui::SameLine(); ImGui::TextDisabled("<-> %s", m_JNames[Other].c_str()); ImGui::SameLine(); ImGui::Checkbox("Symmetry", &m_bJointSymmetry); if (ImGui::IsItemHovered()) xeditor::hint::Text("On: every limit edit here is mirrored onto %s too", m_JNames[Other].c_str()); if (m_bJointSymmetry) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.6f, 0.85f, 1, 1), "edits both sides"); } }
-            const bool bSym = m_bJointSymmetry && Other >= 0 && Other != b;
-            const std::string Mir = bSym ? " -Mirror 1" : "";
-            const xskeleton_desc::joint_override* pO = pDesc->findJointOverride(Name);
-            ImGui::TextDisabled("Source: %s", m_JointRes.m_Source[b].c_str());
-            ImGui::TextDisabled("Review: %s", !pO ? "not reviewed (resolved from the profile)" : pO->m_Review == xskeleton_desc::joint_review::REVIEWED ? "reviewed"
-                                              : pO->m_Review == xskeleton_desc::joint_review::NEEDS_REVIEW ? "needs review (changed since)" : "pending");
-
-            static constexpr const char* Geos[] = { "Free", "Fixed", "Hinge", "Ball" };
-            int Geo = int(L.m_Type);
-            if (ImGui::Combo("Geometry", &Geo, Geos, 4) && Geo != int(L.m_Type)) JointCommand(std::format("JointSet -Bone {} -Geometry {}{}", xeditor::Quote(Name), Geos[Geo], Mir));
-
-            // the numbers (degrees), kept while one is edited and sent as one JointSet when the edit ends
-            constexpr float D = 57.29578f;
-            if (m_JEditBone != b || !ImGui::IsAnyItemActive())
-            {
-                m_JEditBone = b;
-                m_JEdit[0] = L.m_HingeMin * D; m_JEdit[1] = L.m_HingeMax * D;
-                m_JEdit[2] = L.m_SwingCy * D; m_JEdit[3] = L.m_SwingCz * D; m_JEdit[4] = L.m_SwingRy * D; m_JEdit[5] = L.m_SwingRz * D;
-                m_JEdit[6] = L.m_TwistCentre * D; m_JEdit[7] = L.m_TwistHalf * D;
-            }
-            if (L.m_Type == joint_type::HINGE)
-            {
-                ImGui::DragFloat2("Range (min, max)", &m_JEdit[0], 0.5f, -180, 180, "%.1f");
-                if (ImGui::IsItemDeactivatedAfterEdit()) JointCommand(std::format("JointSet -Bone {} -Hinge \"{} {}\"{}", xeditor::Quote(Name), m_JEdit[0], m_JEdit[1], Mir));
-            }
-            if (L.m_Type == joint_type::BALL)
-            {
-                ImGui::DragFloat2("Swing centre (y, z)", &m_JEdit[2], 0.5f, -180, 180, "%.1f");
-                const bool b1 = ImGui::IsItemDeactivatedAfterEdit();
-                ImGui::DragFloat2("Swing radius (y, z)", &m_JEdit[4], 0.5f, 0, 179, "%.1f");
-                const bool b2 = ImGui::IsItemDeactivatedAfterEdit();
-                if (b1 || b2) JointCommand(std::format("JointSet -Bone {} -Swing \"{} {} {} {}\"{}", xeditor::Quote(Name), m_JEdit[2], m_JEdit[3], m_JEdit[4], m_JEdit[5], Mir));
-                ImGui::DragFloat2("Twist (centre, half)", &m_JEdit[6], 0.5f, -180, 180, "%.1f");
-                if (ImGui::IsItemDeactivatedAfterEdit()) JointCommand(std::format("JointSet -Bone {} -Twist \"{} {}\"{}", xeditor::Quote(Name), m_JEdit[6], m_JEdit[7], Mir));
-                static constexpr const char* Axes[] = { "Free", "Limited", "Locked" };
-                int A[3] = { int(L.m_SwingY), int(L.m_SwingZ), int(L.m_Twist) };
-                bool bAx = false;
-                ImGui::SetNextItemWidth(90); bAx |= ImGui::Combo("##sy", &A[0], Axes, 3); ImGui::SameLine();
-                ImGui::SetNextItemWidth(90); bAx |= ImGui::Combo("##sz", &A[1], Axes, 3); ImGui::SameLine();
-                ImGui::SetNextItemWidth(90); bAx |= ImGui::Combo("Swing y, z, twist", &A[2], Axes, 3);
-                if (bAx) JointCommand(std::format("JointSet -Bone {} -Axes \"{} {} {}\"{}", xeditor::Quote(Name), Axes[A[0]], Axes[A[1]], Axes[A[2]], Mir));
-            }
-
-            // Include this pose
-            ImGui::Separator();
-            if (!m_bJInclude || m_JIncludeBone != b)
-            {
-                if (ImGui::Button("Include a pose...")) { m_bJInclude = true; m_bJIncludeBall = false; m_JIncludeBone = b; m_bTestPose = false; m_PullNote.clear(); }
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("Pull the chain (orange handle) into the pose this joint should allow: only this joint's limit is lifted. The limit then grows just enough to include it; Include or Cancel.");
-            }
-            else
-            {
-                ImGui::TextColored(ImVec4(1, 0.85f, 0.4f, 1), "Include a pose: pull the orange handle");
-                if (m_bJIncludeValid)
-                {
-                    ImGui::TextWrapped("Proposed: %s", xskeleton_joints::Describe(m_JIncludeProposal).c_str());
-                    if (m_JIncludeRep.m_nOffModel && L.m_Type == joint_type::HINGE && !m_bJIncludeBall)
-                    {
-                        ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "This pose bends sideways: a hinge cannot hold it.");
-                        if (ImGui::SmallButton("Make it a ball")) m_bJIncludeBall = true;
-                        if (ImGui::IsItemHovered()) xeditor::hint::Text("A separate, explicit change: the joint becomes a ball (swing in two axes and twist) fitted to its hinge range and this pose.");
-                    }
-                }
-                ImGui::BeginDisabled(!m_bJIncludeValid);
-                if (ImGui::Button("Include")) IncludeAccept(bSym);
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button("Cancel##include")) { m_bJInclude = m_bJIncludeBall = false; m_bTestPose = false; m_PullNote.clear(); m_JointKey.clear(); }
-            }
-
-            // the frame
-            ImGui::Separator();
-            {
-                const bool bNeedsFrame = m_JointRes.m_Source[b].find("frame needs confirmation") != std::string::npos;
-                ImGui::Text("Frame: %s", bNeedsFrame ? "needs confirmation" : (pO && pO->m_bFrameSet) ? "confirmed" : "suggested");
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("x (red) runs along the bone, z (blue) is the axis a hinge bends about. If they look wrong, roll the frame or snap it to a bent test pose.");
-                if (bNeedsFrame) { ImGui::SameLine(); if (ImGui::SmallButton("Confirm frame")) { const auto& Fq = L.m_Frame; JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"{}", xeditor::Quote(Name), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W, Mir)); } }
-                ImGui::SetNextItemWidth(160);
-                if (ImGui::DragFloat("Roll frame (deg)", &m_JFrameRoll, 0.5f, -180, 180, "%.1f"))
-                { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = (L.m_Frame * details::AxisAngle(details::AxX, m_JFrameRoll / D)).NormalizeCopy(); }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Snap to the pose's bend"))
-                {
-                    xmath::fquat Fq;
-                    if (FrameFromPoseBend(b, Fq)) { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = Fq; m_JointMsg.clear(); }
-                    else m_JointMsg = "Snap to the pose's bend: pull the chain so this joint is clearly bent first (more than 3 degrees)";
-                }
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("Bend this joint with a test pull, then snap: the hinge axis (z) becomes the axis the pose bends about.");
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Snap to clips"))
-                {
-                    xmath::fquat Fq;
-                    if (FrameFromClips(b, Fq)) { m_bJFramePending = true; m_JFrameBone = b; m_JFrameNew = Fq; m_JointMsg.clear(); }
-                    else m_JointMsg = "Snap to clips: no package on this skeleton moves this joint enough to say its bend axis";
-                }
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("The hinge axis (z) becomes the axis this joint bends about in the clips of the packages on this skeleton.");
-                if (m_bJFramePending && m_JFrameBone == b)
-                {
-                    ImGui::TextWrapped("New frame: the orange outline turns the range with the frame, the dotted cyan one keeps the range where it is.");
-                    if (ImGui::Button("Turn the range with it")) ApplyFrame(false, bSym);
-                    ImGui::SameLine(); if (ImGui::Button("Keep the range")) ApplyFrame(true, bSym);
-                    ImGui::SameLine(); if (ImGui::Button("Cancel##frame")) { m_bJFramePending = false; m_JFrameRoll = 0; }
-                }
-            }
-
-            // review
-            ImGui::Separator();
-            if (m_JCheckT == -2 && m_JCheckBone == b)
-            {
-                ImGui::TextColored(ImVec4(0.6f, 0.9f, 1, 1), "Did it look right?");
-                if (ImGui::Button("Yes - mark reviewed")) { JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(Name), Mir)); m_JCheckT = -1; m_JCheckLabel.clear(); }
-                ImGui::SameLine(); if (ImGui::Button("Not yet")) { m_JCheckT = -1; m_JCheckLabel.clear(); }
-            }
-            else
-            {
-                if (ImGui::Button(m_JCheckT >= 0 ? "Checking..." : "Check this joint")) { if (m_JCheckT < 0) { m_JCheckT = 0; m_JCheckBone = b; } }
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("Moves the joint through its whole range (parent held): bend, extend, twist, then shows the other side; then asks.");
-                ImGui::SameLine();
-                if (ImGui::Button("Mark reviewed")) JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(Name), Mir));
-                if (ImGui::IsItemHovered()) xeditor::hint::Text("You looked at this joint (bend it, twist it, check the other side): its values are recorded as reviewed. A later change asks for a review again.");
-            }
-            if (ImGui::Button("Reset to Auto")) JointCommand(std::format("JointReset -Bone {}{}", xeditor::Quote(Name), Mir));
-            if (Other >= 0 && Other != b) { ImGui::SameLine(); if (ImGui::Button("Mirror to other side")) MirrorJoint(Name); }
-            if (!m_JointMsg.empty()) ImGui::TextWrapped("%s", m_JointMsg.c_str());
         }
 
         // Names over the bones: the hovered and the selected ones, or all of them
