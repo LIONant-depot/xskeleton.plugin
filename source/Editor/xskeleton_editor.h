@@ -821,6 +821,18 @@ namespace xskeleton_editor
                 }
             }
 
+            // the character's forward (feet -> toes at rest, the measure the joint presets use; +Z when the feet do not say) in each bone's
+            // frame: the motion glyph turns it with the bone (bone_world::m_FacingLocal)
+            {
+                std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp; float Fd = 0;
+                if (JointRig(Nm, Pa, Rp) && Rp.count() == int(Bones.size())) { std::vector<std::string_view> Vw(Nm.begin(), Nm.end()); Fd = xanimation::MeasureFacingDeg(xanimation::skeleton_view{ Pa }, Vw, Rp) * xskeleton_joints::deg_v; }
+                const xmath::fvec3 Fw(std::sin(Fd), 0, std::cos(Fd));
+                for (std::size_t i = 0; i < Bones.size(); ++i)
+                {
+                    const auto R = m_WorldFrozen[i].m_Right.NormalizeSafeCopy(), U = m_WorldFrozen[i].m_Up.NormalizeSafeCopy(), Z = R.Cross(U).NormalizeSafeCopy();
+                    m_WorldFrozen[i].m_FacingLocal = m_WorldBind[i].m_FacingLocal = xmath::fvec3(Fw.Dot(R), Fw.Dot(U), Fw.Dot(Z));
+                }
+            }
             if (!Bones.empty()) Center /= float(Bones.size());
             float Radius = 0.5f;
             for (auto& W : m_WorldFrozen) Radius = std::max(Radius, (W.m_Position - Center).Length());

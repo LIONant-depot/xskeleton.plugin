@@ -37,6 +37,7 @@ namespace xskeleton_editor
         xmath::fvec3    m_Right         {};
         xmath::fvec3    m_Up            {};
         bool            m_bRealBindData {true}; // FROZEN: always true. BIND: false where propagated (see above).
+        xmath::fvec3    m_FacingLocal   {};     // the character's forward in this bone's frame (along Right, Up, Right x Up); zero: unknown
     };
 
     // FROZEN: forward-kinematics pose from each bone's local rest transform - the pose the skeleton
@@ -903,6 +904,15 @@ namespace xskeleton_editor
         return Out;
     }
 
+    // Where the motion glyph points: the character's forward carried by the bone (bone_world::m_FacingLocal, set from the rest pose's
+    // feet), turned by however the bone is posed now - what root motion moves by. A bone's own axis says nothing about it (a root bone
+    // modelled lying backward drew the arrow behind the character). Unknown: the bone's forward axis, as before.
+    inline xmath::fvec3 MotionForward(const bone_world& W, const xmath::fvec3& R, const xmath::fvec3& F, const xmath::fvec3& U) noexcept
+    {
+        const auto& L = W.m_FacingLocal;
+        return L.Dot(L) > 1e-6f ? R * L.m_X + F * L.m_Y + U * L.m_Z : F;
+    }
+
     inline void BuildIntentGlyphs(const std::vector<bone_world>& World, std::span<const std::uint8_t> Intents, std::span<const std::uint8_t> Suggested
                                  , const wedge_style& Style, const std::set<int>& SelectedBones, int HoveredBone, float OverallRadius, std::vector<e19::draw_vert>& Verts)
     {
@@ -941,9 +951,9 @@ namespace xskeleton_editor
             {
             case xskeleton::intent::MOTION:
             {
-                // On the ground plane (Y up): a ring and the forward direction flattened onto it
-                const xmath::fvec3 Up(0, 1, 0);
-                xmath::fvec3 Fg = F - Up * F.Dot(Up); if (Fg.Length() < 1e-4f) Fg = xmath::fvec3(0, 0, 1); Fg.Normalize();
+                // On the ground plane (Y up): a ring and the character's forward flattened onto it (MotionForward)
+                const xmath::fvec3 Up(0, 1, 0), Fm = MotionForward(World[i], R, F, U);
+                xmath::fvec3 Fg = Fm - Up * Fm.Dot(Up); if (Fg.Length() < 1e-4f) Fg = xmath::fvec3(0, 0, 1); Fg.Normalize();
                 const xmath::fvec3 Sg = Up.Cross(Fg).NormalizeSafeCopy();
                 Ring(P, Fg, Sg, S * 1.6f);
                 Arrow(P, Fg, Sg, S * 2.6f);
@@ -1030,9 +1040,9 @@ namespace xskeleton_editor
             {
             case xskeleton::intent::MOTION:
             {
-                // A thick ring lying on the ground and a flat arrow on it, along the forward flattened onto the ground (Y up)
-                const xmath::fvec3 Up(0, 1, 0);
-                xmath::fvec3 Fg = F - Up * F.Dot(Up); if (Fg.Length() < 1e-4f) Fg = xmath::fvec3(0, 0, 1); Fg.Normalize();
+                // A thick ring lying on the ground and a flat arrow on it, along the character's forward flattened onto the ground (Y up)
+                const xmath::fvec3 Up(0, 1, 0), Fm = MotionForward(World[i], R, F, U);
+                xmath::fvec3 Fg = Fm - Up * Fm.Dot(Up); if (Fg.Length() < 1e-4f) Fg = xmath::fvec3(0, 0, 1); Fg.Normalize();
                 const xmath::fvec3 Sg = Up.Cross(Fg).NormalizeSafeCopy();
                 const float r0 = S * 1.35f, r1 = S * 1.75f, h = S * 0.12f;
                 for (int k = 0; k < N * 2; ++k)
