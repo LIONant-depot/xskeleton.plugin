@@ -1358,6 +1358,22 @@ namespace xskeleton_editor
             if (Width > Box) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (Width - Box) * 0.5f);
         }
 
+        // Why a bone is deleted, if it is: by hand (its Delete tick), or by a skeleton-wide rule the compiler applies (an unused rig bone with
+        // DropUnusedRig on, an Auto leftover of unknown kind with UnknownBones Delete) - one deletion, shown one way. nullptr: not deleted.
+        const char* DeletedBy(const std::string& Raw, const xskeleton_desc::bone* pOverride) const noexcept
+        {
+            if (pOverride && pOverride->m_bDeleteBone) return "marked for deletion";
+            const auto* pD = const_cast<session*>(this)->Desc();
+            if (!pD) return nullptr;
+            if (pOverride && (pOverride->m_bExpose || (pOverride->m_Kind != xskeleton_desc::bone_kind::AUTO && pOverride->m_Kind != xskeleton_desc::bone_kind::RIG))) return nullptr;
+            std::string_view Auto;
+            for (std::size_t k = 0; k < m_Details.m_BoneList.size() && k < m_Details.m_AutoKinds.size(); ++k) if (m_Details.m_BoneList[k] == Raw) { Auto = m_Details.m_AutoKinds[k]; break; }
+            const bool bRig = (pOverride && pOverride->m_Kind == xskeleton_desc::bone_kind::RIG) || Auto == "Rig";
+            if (pD->m_bDropUnusedRig && bRig) return "deleted: an unused rig bone (DropUnusedRig)";
+            if (pD->m_UnknownBones == xskeleton_desc::unknown_bones::DELETE && Auto == "Unknown" && !(pOverride && pOverride->m_Kind != xskeleton_desc::bone_kind::AUTO)) return "deleted: unknown kind (UnknownBones Delete)";
+            return nullptr;
+        }
+
         // The rows of the shared bone tree (xskeleton_bone_tree.h) from the source hierarchy: folded and pending-delete bones stay visible
         void BuildBoneRows(const xskeleton::skeleton& Skeleton, const std::unordered_map<std::string, int>& Compiled, const xskeleton_desc::details::bone& Node, int iParent, int ParentLOD) noexcept
         {
@@ -1366,14 +1382,15 @@ namespace xskeleton_editor
             const auto It = Compiled.find(Raw);
             const int iBone = It == Compiled.end() ? -1 : It->second;
             const auto* pOverride = FindBoneOverride(D.m_RootBone, Raw);
-            const bool bDelete = pOverride && pOverride->m_bDeleteBone, bVirtual = pOverride && pOverride->m_Type == xskeleton_desc::bone_type::VIRTUAL;
+            const char* pDeleted = iBone == -1 || (pOverride && pOverride->m_bDeleteBone) ? DeletedBy(Raw, pOverride) : nullptr;     // (a compiled bone is not deleted, whatever the rules say: the compile has not run yet)
+            const bool bDelete = pDeleted != nullptr, bVirtual = pOverride && pOverride->m_Type == xskeleton_desc::bone_type::VIRTUAL;
             const bool bFolded = iBone == -1 && !bDelete && !Compiled.empty();      // a source node the compiler folded into the joints below it
             xskeleton_editor::bone_tree::row R;
             R.m_Name = Raw; R.m_iParent = iParent; R.m_iBone = iBone;
             R.m_Label = pOverride && !pOverride->m_Rename.empty() ? pOverride->m_Rename : StripVBoneTag(Raw);
             if (pOverride && pOverride->m_LODLevel > 0) R.m_Label += std::format("  [LOD{}]", pOverride->m_LODLevel);
             if (iBone != -1) if (const int Eff = GetBoneLODLevel(Skeleton, iBone); Eff != (pOverride ? pOverride->m_LODLevel : 0)) R.m_Label += std::format("  (compiled: LOD{})", Eff);
-            if (bDelete) R.m_Label += "  (pending delete)";
+            if (bDelete) R.m_Label += pOverride && pOverride->m_bDeleteBone ? std::string("  (pending delete)") : std::format("  ({})", pDeleted);
             if (bFolded) R.m_Label += "  (source only - folded at compile)";
             R.m_TextColor = bDelete ? IM_COL32(255, 90, 90, 255) : bVirtual ? IM_COL32(255, 180, 84, 255) : bFolded ? ImGui::GetColorU32(ImGuiCol_TextDisabled) : 0;
             const int Row = int(m_BoneRows.size());
@@ -1428,7 +1445,9 @@ namespace xskeleton_editor
             const auto* pOverride = FindBoneOverride(D.m_RootBone, Raw);
             const std::string Name = pOverride && !pOverride->m_Rename.empty() ? pOverride->m_Rename : StripVBoneTag(Raw);
             const bool bSelected = iBone != -1 && m_Selected.count(iBone);
-            const bool bDelete = pOverride && pOverride->m_bDeleteBone, bVirtual = pOverride && pOverride->m_Type == xskeleton_desc::bone_type::VIRTUAL, bExpose = pOverride && pOverride->m_bExpose;
+            const bool bHandDelete = pOverride && pOverride->m_bDeleteBone;
+            const bool bRuleDelete = !bHandDelete && R.m_iBone == -1 && DeletedBy(Raw, pOverride) != nullptr;      // (left out by DropUnusedRig / UnknownBones Delete)
+            const bool bDelete = bHandDelete || bRuleDelete, bVirtual = pOverride && pOverride->m_Type == xskeleton_desc::bone_type::VIRTUAL, bExpose = pOverride && pOverride->m_bExpose;
             const bool bRenaming = m_RenamingBone == Raw;
 
             // The bone's intent: its icon at the end of the name cell (dimmed while only suggested), spelled out on hover
@@ -1471,7 +1490,7 @@ namespace xskeleton_editor
                 const auto Targets = EditTargets(Skeleton, iBone, Raw);
                 if (ImGui::MenuItem("Rename")) { m_RenamingBone = Raw; m_bRenameStarted = true; m_RenameBuffer = Name; }
                 if (ImGui::MenuItem(bVirtual ? "Mark as Normal Bone" : "Mark as Virtual Bone")) Pending = std::format("SetBone -Bones {} -Virtual {}", Targets, bVirtual ? "false" : "true");
-                if (ImGui::MenuItem(bDelete  ? "Unmark Deletion"     : "Mark for Deletion"))    Pending = std::format("SetBone -Bones {} -Delete {}",  Targets, bDelete  ? "false" : "true");
+                if (ImGui::MenuItem(bDelete  ? "Unmark Deletion"     : "Mark for Deletion"))    Pending = bRuleDelete ? std::format("SetBone -Bones {} -Kind bone", Targets) : std::format("SetBone -Bones {} -Delete {}",  Targets, bDelete  ? "false" : "true");
                 if (ImGui::MenuItem(bExpose  ? "Unexpose Socket"     : "Expose as Socket"))     Pending = std::format("SetBone -Bones {} -Expose {}",  Targets, bExpose  ? "false" : "true");
                 if (ImGui::BeginMenu("Intent"))
                 {
@@ -1507,7 +1526,15 @@ namespace xskeleton_editor
                 ImGui::PopID();
             };
             Check(2, "##expose",  bExpose,  "Expose");
-            Check(3, "##delete",  bDelete,  "Delete");
+            if (bRuleDelete)
+            {   // ticked by a rule: unticking keeps the bone (its Kind becomes Bone, which the rule leaves alone)
+                ImGui::TableSetColumnIndex(3); ImGui::PushID(Raw.c_str()); CenterNextCheckbox();
+                bool V = true;
+                if (ImGui::Checkbox("##delete", &V) && !V) Pending = std::format("SetBone -Bones {} -Kind bone", EditTargets(Skeleton, iBone, Raw));
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("%s. Untick to keep it (its Kind becomes Bone).", DeletedBy(Raw, pOverride));
+                ImGui::PopID();
+            }
+            else Check(3, "##delete",  bDelete,  "Delete");
 
             ImGui::TableSetColumnIndex(4);
             {
