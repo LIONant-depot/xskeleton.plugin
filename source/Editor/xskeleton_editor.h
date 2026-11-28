@@ -2331,19 +2331,21 @@ namespace xskeleton_editor
         // J3: the limit's own handles (drag the cone's edges and centre, the twist and hinge arcs' ends), Include this pose, the joint
         // frame, the guided check, display filters. Every edit is one JointSet (one undo step, console parity); Esc cancels a drag.
         //----------------------------------------------------------------------------------------
-        enum jh : int { JH_RY_P, JH_RY_N, JH_RZ_P, JH_RZ_N, JH_CENTRE, JH_TW_LO, JH_TW_HI, JH_H_MIN, JH_H_MAX, JH_RELAX, JH_COUNT };
+        enum jh : int { JH_RY_P, JH_RY_N, JH_RZ_P, JH_RZ_N, JH_CENTRE, JH_TW_LO, JH_TW_HI, JH_H_MIN, JH_H_MAX, JH_RELAX, JH_ROLL, JH_COUNT };
         static const char* JHName(int k) noexcept
         {
-            static constexpr const char* N[] = { "swing y radius", "swing y radius", "swing z radius", "swing z radius", "swing centre", "twist low end", "twist high end", "hinge min", "hinge max", "relaxed pose" };
+            static constexpr const char* N[] = { "swing y radius", "swing y radius", "swing z radius", "swing z radius", "swing centre", "twist low end", "twist high end", "hinge min", "hinge max", "relaxed pose" , "rotate the cone about its centre" };
+            static_assert(sizeof(N) / sizeof(N[0]) == JH_COUNT, "one name per handle");
             return k >= 0 && k < JH_COUNT ? N[k] : "?";
         }
         static const char* JHTag(int k) noexcept
         {
-            static constexpr const char* N[] = { "RY+", "RY-", "RZ+", "RZ-", "C", "TW-", "TW+", "H-", "H+", "RX" };
+            static constexpr const char* N[] = { "RY+", "RY-", "RZ+", "RZ-", "C", "TW-", "TW+", "H-", "H+", "RX", "ROT" };
+            static_assert(sizeof(N) / sizeof(N[0]) == JH_COUNT, "one tag per handle");
             return k >= 0 && k < JH_COUNT ? N[k] : "?";
         }
 
-        struct joint_draw_ctx { xmath::fvec3 P0, C, Dir, Ref; xmath::fquat Ap = xmath::fquat::fromIdentity(); float Len = 0, Twist = 0; };
+        struct joint_draw_ctx { xmath::fvec3 P0, C, Dir, Ref; xmath::fquat Ap = xmath::fquat::fromIdentity(), Frame = xmath::fquat::fromIdentity(); float Len = 0, Twist = 0; };
 
         joint_draw_ctx JointCtx(int b, const xanimation::joint_limit& L, const xmath::fquat& Local) const noexcept
         {
@@ -2353,7 +2355,7 @@ namespace xskeleton_editor
             K.P0  = m_Scaled[b].m_Position;
             K.Len = std::max(c >= 0 ? (m_Scaled[c].m_Position - K.P0).Length() : 0.0f, 0.03f * m_Scene.m_Radius);
             const auto ParentR = m_JParents[b] >= 0 ? m_CurR[m_JParents[b]] : xmath::fquat::fromIdentity();
-            K.Ap = (ParentR * L.m_Rest * L.m_Frame).NormalizeCopy();
+            K.Ap = (ParentR * L.m_Rest * L.m_Frame).NormalizeCopy(); K.Frame = L.m_Frame;
             float Sy = 0, Sz = 0, T = 0; bool Sing = false;
             if (L.m_Type == joint_type::BALL) details::SplitBall(JointRotation(L, Local), Sy, Sz, T, Sing);
             const auto Sw = K.Ap * details::ExpV(xmath::fvec3(0, Sy, Sz));
@@ -2364,6 +2366,7 @@ namespace xskeleton_editor
         static xmath::fvec3 TwistPoint(const joint_draw_ctx& K, float a, float r = 0.18f) noexcept { return K.C + (xanimation::details::AxisAngle(K.Dir, a) * K.Ref) * (K.Len * r); }
         static xmath::fvec3 HingePoint(const joint_draw_ctx& K, float a) noexcept { return K.P0 + (K.Ap * (xanimation::details::AxisAngle(xmath::fvec3(0, 0, 1), a) * xmath::fvec3(1, 0, 0))) * (K.Len * 0.9f); }
 
+        static float RollRing(const xanimation::joint_limit& L) noexcept { return 0.3f * std::min(L.m_SwingRy, L.m_SwingRz); }      // the rotate ring's radius around the centre (swing radians)
         static bool HandleUsed(const xanimation::joint_limit& L, int k) noexcept
         {
             using namespace xanimation;
@@ -2373,6 +2376,7 @@ namespace xskeleton_editor
             if (k == JH_RY_P || k == JH_RY_N) return L.m_SwingY == axis_motion::LIMITED;
             if (k == JH_RZ_P || k == JH_RZ_N) return L.m_SwingZ == axis_motion::LIMITED;
             if (k == JH_CENTRE) return L.m_SwingY != axis_motion::FREE || L.m_SwingZ != axis_motion::FREE;
+            if (k == JH_ROLL)   return L.m_SwingY == axis_motion::LIMITED && L.m_SwingZ == axis_motion::LIMITED;      // (an ellipse to turn)
             if (k == JH_TW_LO || k == JH_TW_HI) return L.m_Twist == axis_motion::LIMITED && L.m_TwistHalf < 3.14f;
             return false;
         }
@@ -2389,6 +2393,7 @@ namespace xskeleton_editor
             case JH_TW_HI:  return TwistPoint(K, L.m_TwistCentre + L.m_TwistHalf, 0.39f);
             case JH_H_MIN:  return HingePoint(K, L.m_HingeMin);
             case JH_RELAX:  return K.P0 + ((K.Ap * L.m_Relaxed) * xmath::fvec3(1, 0, 0)) * (K.Len * 1.15f);      // the relaxed arrow's tip
+            case JH_ROLL:   { auto Kl = K; Kl.Ap = (K.Ap * K.Frame.ConjugateCopy() * L.m_Frame).NormalizeCopy(); return ConePoint(Kl, L.m_SwingCy + RollRing(L), L.m_SwingCz); }
             default:        return HingePoint(K, L.m_HingeMax);
             }
         }
@@ -2403,7 +2408,8 @@ namespace xskeleton_editor
             case JH_TW_LO:  p[0] = L.m_TwistCentre - L.m_TwistHalf; return 1;
             case JH_TW_HI:  p[0] = L.m_TwistCentre + L.m_TwistHalf; return 1;
             case JH_H_MIN:  p[0] = L.m_HingeMin; return 1;
-            case JH_RELAX:  { float T; bool bS; xanimation::details::SplitBall(L.m_Relaxed, p[0], p[1], T, bS); return 2; }     // (its swing; the relaxed twist stays)
+            case JH_RELAX:  { float T; bool bS; xanimation::details::SplitBall(L.m_Relaxed, p[0], p[1], T, bS); return 2; }
+            case JH_ROLL:   p[0] = 0; return 1;      // (the turn from the drag's start)     // (its swing; the relaxed twist stays)
             default:        p[0] = L.m_HingeMax; return 1;
             }
         }
@@ -2427,6 +2433,15 @@ namespace xskeleton_editor
                 break;
             }
             case JH_H_MIN: L.m_HingeMin = std::clamp(p[0], -Pi, L0.m_HingeMax); break;
+            case JH_ROLL:
+            {
+                const float a = std::clamp(p[0], -Pi, Pi), c = std::cos(a), sn = std::sin(a);
+                const auto Rx = xanimation::details::AxisAngle(xmath::fvec3(1, 0, 0), a);
+                L.m_Frame = (L0.m_Frame * Rx).NormalizeCopy();
+                L.m_SwingCy = L0.m_SwingCy * c + L0.m_SwingCz * sn; L.m_SwingCz = -L0.m_SwingCy * sn + L0.m_SwingCz * c;
+                L.m_Relaxed = (Rx.ConjugateCopy() * L0.m_Relaxed * Rx).NormalizeCopy();
+                break;
+            }
             case JH_RELAX: { float Sy, Sz, T; bool bS; xanimation::details::SplitBall(L0.m_Relaxed, Sy, Sz, T, bS); L.m_Relaxed = xanimation::details::MakeBall(std::clamp(p[0], -Pi * 0.95f, Pi * 0.95f), std::clamp(p[1], -Pi * 0.95f, Pi * 0.95f), T); break; }
             default:       L.m_HingeMax = std::clamp(p[0], L0.m_HingeMin, Pi); break;
             }
@@ -3076,7 +3091,7 @@ namespace xskeleton_editor
                     // the green disk, the hinge ends orange bars, the relaxed arrow's tip a cyan diamond; a short word beside each
                     const float R = bHot ? 7.0f : 5.5f;
                     const ImU32 Dk = IM_COL32(20, 20, 20, 255);
-                    const ImU32 Col = k <= JH_CENTRE ? IM_COL32(90, 150, 255, 255) : k <= JH_TW_HI ? IM_COL32(120, 230, 140, 255) : k <= JH_H_MAX ? IM_COL32(255, 170, 60, 255) : IM_COL32(40, 240, 255, 255);
+                    const ImU32 Col = k == JH_ROLL ? IM_COL32(40, 70, 210, 255) : k <= JH_CENTRE ? IM_COL32(90, 150, 255, 255) : k <= JH_TW_HI ? IM_COL32(120, 230, 140, 255) : k <= JH_H_MAX ? IM_COL32(255, 170, 60, 255) : IM_COL32(40, 240, 255, 255);
                     const ImU32 Fill = bHot ? IM_COL32(255, 255, 255, 255) : Col;
                     const char* pWord = nullptr;
                     ImVec2 Cs; const bool bCs = ProjectView(HandlePoint(K, L, JH_CENTRE), Min, Size, Cs);
@@ -3105,6 +3120,18 @@ namespace xskeleton_editor
                         const ImVec2 A(S.x + ax * r, S.y + ay * r), B(S.x - ax * r * 0.6f - ay * r, S.y - ay * r * 0.6f + ax * r), C(S.x - ax * r * 0.6f + ay * r, S.y - ay * r * 0.6f - ax * r);
                         pDraw->AddTriangleFilled(A, B, C, Fill); pDraw->AddTriangle(A, B, C, Dk, 1.5f);
                         pWord = k == JH_TW_LO ? "twist -" : "twist +"; break;
+                    }
+                    case JH_ROLL:
+                    {   // a dark blue ring around the centre handle (its orbit) and the knob on it: drag round to turn the cone about its centre
+                        for (int t = 0; t < 32; ++t)
+                        {
+                            const float a0 = t * 6.2831853f / 32, a1 = (t + 1) * 6.2831853f / 32, r = RollRing(L);
+                            ImVec2 Q0, Q1;
+                            if (ProjectView(ConePoint(K, L.m_SwingCy + r * std::cos(a0), L.m_SwingCz + r * std::sin(a0)), Min, Size, Q0) && ProjectView(ConePoint(K, L.m_SwingCy + r * std::cos(a1), L.m_SwingCz + r * std::sin(a1)), Min, Size, Q1))
+                                pDraw->AddLine(Q0, Q1, Col, bHot ? 3.0f : 2.0f);
+                        }
+                        pDraw->AddCircleFilled(S, R * 0.8f, Fill); pDraw->AddCircle(S, R * 0.8f, Dk, 0, 1.5f);
+                        pWord = "rotate"; break;
                     }
                     case JH_H_MIN: case JH_H_MAX:
                         pDraw->AddRectFilled(ImVec2(S.x - R * 0.5f, S.y - R * 1.4f), ImVec2(S.x + R * 0.5f, S.y + R * 1.4f), Fill); pDraw->AddRect(ImVec2(S.x - R * 0.5f, S.y - R * 1.4f), ImVec2(S.x + R * 0.5f, S.y + R * 1.4f), Dk, 0, 0, 1.5f);
