@@ -115,11 +115,11 @@ namespace xskeleton_editor
         , XSK_CP_BUTTON_IF("Include",       cp_selected, "Include it", m_bIncludeAccept, "The limit grows just enough to include the pulled pose (one undo step).", O.m_bIncluding)
         , XSK_CP_BUTTON_IF("MakeItABall",   cp_selected, "Make it a ball", m_bIncludeBall, "A separate, explicit change: the joint becomes a ball fitted to its hinge range and this pose.", O.m_bIncluding && O.IsHinge())
         , XSK_CP_BUTTON_IF("CancelInclude", cp_selected, "Cancel", m_bIncludeCancel, "Nothing changes.", O.m_bIncluding)
-        , obj_member<"Frame",      &cp_selected::m_Frame >
-        , XSK_CP_BUTTON("CheckThisJoint", cp_selected, "Check this joint", m_bCheck, "Moves the joint through its whole range (parent held), shows the other side, then asks.")
-        , XSK_CP_BUTTON("MarkReviewed",   cp_selected, "Mark reviewed", m_bReviewed, "You looked at this joint: its values are recorded as reviewed; a later change asks again.")
-        , XSK_CP_BUTTON("ResetToAuto",    cp_selected, "Reset to the profile", m_bReset, "The override goes; the profile's preset (or none) applies again.")
-        , XSK_CP_BUTTON("MirrorToOther",  cp_selected, "Mirror to the other side", m_bMirror, "The other side takes this constraint, mirrored.")
+        , obj_member<"Frame",      &cp_selected::m_Frame, member_dynamic_flags<+[](const cp_selected& O) { xproperty::flags::type F{}; F.m_bDontShow = !O.m_bHas; return F; }> >
+        , XSK_CP_BUTTON_IF("CheckThisJoint", cp_selected, "Check this joint", m_bCheck, "Moves the joint through its whole range (parent held), shows the other side, then asks.", O.m_bHas)
+        , XSK_CP_BUTTON_IF("MarkReviewed",   cp_selected, "Mark reviewed", m_bReviewed, "You looked at this joint: its values are recorded as reviewed; a later change asks again.", O.m_bHas)
+        , XSK_CP_BUTTON_IF("ResetToAuto",    cp_selected, "Reset to the profile", m_bReset, "The override goes; the profile's preset (or none) applies again.", O.m_bHas)
+        , XSK_CP_BUTTON_IF("MirrorToOther",  cp_selected, "Mirror to the other side", m_bMirror, "The other side takes this constraint, mirrored.", O.m_bHas && !O.m_OtherSide.empty())
         )
     };
 
@@ -154,9 +154,9 @@ namespace xskeleton_editor
         , obj_member<"PinMode",     &cp_test::m_PinMode,     member_enum_span<cp_pin_v>, member_help<"What a new pin holds: position, rotation or both.">>
         , XSK_CP_BUTTON("PinSelected", cp_test, "Pin / unpin the selected bone", m_bPin, "The selected bone holds where it is now (red pin) while another is pulled; the body moves around it.")
         , XSK_CP_BUTTON("ClearPins",   cp_test, "Clear the pins", m_bClearPins, "Every pin goes.")
-        , obj_member<"Pins",        &cp_test::m_Pins >
+        , obj_member<"Pins",        &cp_test::m_Pins, member_array_size_readonly<> >
         , obj_member<"Result",      &cp_test::m_Result, member_flags<flags::SHOW_READONLY>, member_help<"The last pull: reached or how far short and why; the twist; how far the elbow/knee swung; whether the feet and pins held.">>
-        , obj_member<"AtAStop",     &cp_test::m_AtStop >
+        , obj_member<"AtAStop",     &cp_test::m_AtStop, member_array_size_readonly<> >
         , XSK_CP_BUTTON("ResetTestPose", cp_test, "Reset the test pose", m_bReset, "The pose goes back to rest (limits are never touched by it).")
         )
     };
@@ -170,7 +170,7 @@ namespace xskeleton_editor
         ( "TestPoses", cp_poses
         , obj_member<"Summary", &cp_poses::m_Summary, member_flags<flags::SHOW_READONLY>, member_help<"Saved test poses are re-run after every limit change (undo included).">>
         , XSK_CP_BUTTON("SaveCurrentTest", cp_poses, "Save the current test", m_bSave, "Saves the held pull (target, twist, swivel, feet, pins) in the skeleton.")
-        , obj_member<"Poses",   &cp_poses::m_Rows >
+        , obj_member<"Poses",   &cp_poses::m_Rows, member_array_size_readonly<> >
         )
     };
 
@@ -207,7 +207,7 @@ namespace xskeleton_editor
         , obj_member<"Selected",        &constraints_props::m_Sel >
         , obj_member<"Test",            &constraints_props::m_Test >
         , obj_member<"TestPoses",       &constraints_props::m_Poses >
-        , obj_member<"NeedsAttention",  &constraints_props::m_Attention >
+        , obj_member<"NeedsAttention",  &constraints_props::m_Attention, member_array_size_readonly<> >
         , obj_member<"WholeSkeleton",   &constraints_props::m_Whole >
         )
     };
