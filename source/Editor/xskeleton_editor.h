@@ -422,6 +422,8 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hPin   = m_Parser.addOption("Pin", "\"<bone> [Both|Position|Rotation]\": that bone holds where it is now while anything else is pulled (the body moves around it)", false, 1);
+                    m_hUnpin = m_Parser.addOption("Unpin", "<bone> or All", false, 1);
                     m_hSwivel = m_Parser.addOption("Swivel", "\"dx dy dz\" metres (model space): the elbow/knee (the selected bone's joint) dragged by that much while the hand holds - the limb swings about its line; 0: no swivel", false, 1);
                     m_hI = m_Parser.addOption("PullTwist", "degrees: the pull handle's twist about the limb (its ring; the hand joins the chain, the rest flows up); 0: position only", false, 1);
                     m_hH = m_Parser.addOption("PlantFeet", "1: a pull moves the whole body with both feet held where they are (hips free); 0: the pulled bone and two above it", false, 1);
@@ -452,7 +454,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -591,6 +593,8 @@ namespace xskeleton_editor
         bool                                                    m_bPulling = false, m_bPullHover = false;
         bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
         bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
+        struct pull_pin { int m_Bone = -1; int m_Mode = 3; xmath::fvec3 m_P{}; xmath::fquat m_R = xmath::fquat::fromIdentity(); };     // (mode: 1 position, 2 rotation, 3 both; model space, where it was pinned)
+        std::vector<pull_pin>                                   m_Pins; int m_PinMode = 3;      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
         bool                                                    m_bSwivel = false, m_bSwiveling = false, m_bSwivelHover = false;     // the elbow/knee handle (the inventory's first gap: every competitor has a pole)
         xmath::fvec3                                            m_SwivelTargetView{}, m_SwivelPlane{};
         float                                                   m_PullTwist = 0;            // the pull handle's twist about the limb (radians; 0: position only) - its ring (Tomas 2026-11-28: "the IK handle has no concept of twisting")
@@ -1036,6 +1040,17 @@ namespace xskeleton_editor
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                         }
                     }
+                    std::string Pn, Upn; GetArg(Cmd.m_Parser, Cmd.m_hPin, Pn); GetArg(Cmd.m_Parser, Cmd.m_hUnpin, Upn);
+                    auto BoneOf = [&](const std::string& Nm) { for (int i = 0; i < int(m_JNames.size()); ++i) if (m_JNames[std::size_t(i)] == Nm) return i; return -1; };
+                    if (!Pn.empty())
+                    {
+                        std::string Nm = Pn, Md; if (const auto sp = Pn.find(' '); sp != std::string::npos) { Nm = Pn.substr(0, sp); Md = Pn.substr(sp + 1); }
+                        const int Mode = Md.empty() || xstrtool::findI(Md, "both") == 0 ? 3 : xstrtool::findI(Md, "pos") == 0 ? 1 : xstrtool::findI(Md, "rot") == 0 ? 2 : 3;
+                        const int pb = BoneOf(Nm);
+                        Said = pb < 0 ? "Pin: no bone named " + Nm : PinBone(pb, Mode);
+                        if (pb >= 0 && m_bPullHeld) { SolvePull(ViewScale()); Said += "; " + m_PullNote; }
+                    }
+                    if (!Upn.empty()) { Said = UnpinBone(xstrtool::findI(Upn, "all") == 0 ? -1 : BoneOf(Upn)); if (m_bPullHeld) SolvePull(ViewScale()); }
                     std::string Sw; GetArg(Cmd.m_Parser, Cmd.m_hSwivel, Sw);
                     if (!Sw.empty())
                     {
@@ -1783,6 +1798,25 @@ namespace xskeleton_editor
             m_bTwisting = true; m_TwistLastA = std::atan2(Mouse.y - m_HandleScreen.y, Mouse.x - m_HandleScreen.x);
         }
 
+        // pin a bone where it is in the pose shown (the test pose, else the rest): it holds while anything else is pulled
+        std::string PinBone(int b, int Mode) noexcept
+        {
+            if (b < 0 || b >= int(m_JNames.size()) || m_JParents[b] < 0) return "Pin: pick a bone that is not the root";
+            std::vector<xmath::fquat> R; std::vector<xmath::fvec3> P;
+            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_bTestPose ? m_TestPose : m_JRest, R, P);
+            std::erase_if(m_Pins, [&](const pull_pin& X) { return X.m_Bone == b; });
+            m_Pins.push_back({ b, Mode, P[b], R[b] });
+            m_bPullResolve = m_bPullHeld;
+            static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" };
+            return std::format("{} pinned ({})", m_JNames[b], M[Mode & 3]);
+        }
+        std::string UnpinBone(int b) noexcept
+        {
+            const auto n = std::erase_if(m_Pins, [&](const pull_pin& X) { return b < 0 || X.m_Bone == b; });
+            m_bPullResolve = m_bPullHeld;
+            return n ? std::format("{} pin(s) removed", n) : std::string("no pin there");
+        }
+
         // the elbow/knee handle's grab: a pull is held from the hand where it is, then the joint follows the mouse (a soft goal: the hand wins)
         void StartSwivel() noexcept
         {
@@ -1834,10 +1868,12 @@ namespace xskeleton_editor
         {
             W.assign(m_JNames.size(), 0);
             auto Mark = [&](int a) { if (a >= 0 && a < int(W.size()) && m_JParents[a] >= 0) W[a] = 1; };
-            if (m_bPlantFeet && !PullFeet().empty())
-            {
+            if ((m_bPlantFeet && !PullFeet().empty()) || !m_Pins.empty())
+            {   // the whole body: the pulled bone down to the root, each foot (planted) and each pinned bone up to the hips
+                PullFeet();
                 for (int a = m_PullBone; a >= 0; a = m_JParents[a]) Mark(a);
-                for (const int f : m_FeetCache) for (int a = f; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
+                if (m_bPlantFeet) for (const int f : m_FeetCache) for (int a = f; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
+                for (const auto& Pn : m_Pins) for (int a = Pn.m_Bone; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
                 Mark(m_FeetHips);
                 return;
             }
@@ -1872,6 +1908,13 @@ namespace xskeleton_editor
                 for (const int f : m_FeetCache) { ik_task P; P.m_Bone = f; P.m_bPosition = P.m_bOrientation = P.m_bHard = true; P.m_Position = Pb[f]; P.m_Orientation = Rb[f]; W[f] = 1; Tk.push_back(P); }
                 St.m_TranslateBone = m_FeetHips;
             }
+            for (const auto& Pn : m_Pins)
+            {   // a pinned bone: hard, where it was pinned (the pulled bone's own pin gives way to the pull)
+                if (Pn.m_Bone == m_PullEff || Pn.m_Bone < 0 || Pn.m_Bone >= int(W.size())) continue;
+                ik_task P; P.m_Bone = Pn.m_Bone; P.m_bHard = true; P.m_bPosition = (Pn.m_Mode & 1) != 0; P.m_bOrientation = (Pn.m_Mode & 2) != 0;
+                P.m_Position = Pn.m_P; P.m_Orientation = Pn.m_R; W[Pn.m_Bone] = 1; Tk.push_back(P);
+                if (PullFeet().size() && m_FeetHips >= 0) St.m_TranslateBone = m_FeetHips;
+            }
             int iSwivel = -1;
             if (m_bSwivel && m_PullBone >= 0 && m_JParents[m_PullBone] >= 0)
             {   // the swivel: the pulled bone's joint (elbow, knee) toward where it was dragged - soft and light, the hand's target wins
@@ -1898,7 +1941,8 @@ namespace xskeleton_editor
             if (Rep.size() > std::size_t(iSwivel >= 0 ? 2 : 1))
             {
                 float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) if (int(i) != iSwivel) Slide = std::max(Slide, Rep[i].m_PosMiss);
-                m_PullNote += Slide < 0.002f ? std::string("; feet held") : std::format("; a foot slid {:.1f} cm", Slide * 100.0f);
+                const char* pWhat = m_Pins.empty() ? "feet" : m_bPlantFeet ? "feet and pins" : "pins";
+                m_PullNote += Slide < 0.002f ? std::format("; {} held", pWhat) : std::format("; a {} slid {:.1f} cm", m_Pins.empty() ? "foot" : "pin", Slide * 100.0f);
             }
             m_AtLimit.clear();
             for (int j = int(W.size()) - 1; j >= 0; --j)
@@ -2823,6 +2867,16 @@ namespace xskeleton_editor
                 }
             }
 
+            // the pins (red): a head and a needle at each pinned bone, its name and what it holds
+            for (const auto& Pn : m_Pins)
+            {
+                ImVec2 Ps; if (Pn.m_Bone < 0 || Pn.m_Bone >= int(m_Scaled.size()) || !ProjectView(m_Scaled[Pn.m_Bone].m_Position, Min, Size, Ps)) continue;
+                const ImU32 Rd = IM_COL32(255, 70, 70, 255);
+                pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(20, 20, 20, 255), 4.0f); pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(230, 230, 230, 255), 2.0f);
+                pDraw->AddCircleFilled(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, Rd); pDraw->AddCircle(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
+                pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
+            }
+
             // the elbow/knee handle (lime): the pulled bone's joint - drag it and the limb swings about its line, the hand held; double-click: no swivel
             {
                 const int e = m_bPullHeld ? m_PullBone : b;
@@ -3119,6 +3173,28 @@ namespace xskeleton_editor
             if (ImGui::CollapsingHeader("Test (drag the orange handle; its ring twists)###test", ImGuiTreeNodeFlags_DefaultOpen))
             {
             if (ImGui::Checkbox("Feet planted", &m_bPlantFeet)) m_bPullResolve = m_bPullHeld;
+            {   // pins: any bone held where it is while another is pulled
+                const int bs = SelectedJoint();
+                static constexpr const char* PinModes[] = { "Position", "Rotation", "Both" };
+                int Pm = m_PinMode - 1;
+                ImGui::BeginDisabled(bs < 0);
+                if (ImGui::SmallButton(bs >= 0 && std::any_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == bs; }) ? "Unpin selected" : "Pin selected"))
+                    m_JointMsg = std::any_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == bs; }) ? UnpinBone(bs) : PinBone(bs, m_PinMode);
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("The selected bone holds where it is now (red pin) while you pull another one: the body moves around it. Pin a hand on a table, a head looking ahead, a hip...");
+                ImGui::SameLine(); ImGui::SetNextItemWidth(100);
+                if (ImGui::Combo("##pinmode", &Pm, PinModes, 3)) m_PinMode = Pm + 1;
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("What a new pin holds: its position, its rotation, or both.");
+                if (!m_Pins.empty()) { ImGui::SameLine(); if (ImGui::SmallButton("Clear pins")) m_JointMsg = UnpinBone(-1); }
+                for (std::size_t i = 0; i < m_Pins.size(); ++i)
+                {
+                    ImGui::PushID(int(i) + 9000);
+                    static constexpr const char* M[] = { "", "position", "rotation", "both" };
+                    if (ImGui::SmallButton("x")) { m_JointMsg = UnpinBone(m_Pins[i].m_Bone); ImGui::PopID(); break; }
+                    ImGui::SameLine(); ImGui::TextColored(ImVec4(1, 0.45f, 0.45f, 1), "pin  %s (%s)", m_JNames[std::size_t(m_Pins[i].m_Bone)].c_str(), M[m_Pins[i].m_Mode & 3]);
+                    ImGui::PopID();
+                }
+            }
             if (ImGui::IsItemHovered()) xeditor::hint::Text(PullFeet().empty() ? "No legs found on this skeleton (by name or by shape): a pull moves the bone and two above it."
                                                                                : "A pull moves the whole body: both feet stay where they are, the hips move, the spine and arm bend - every joint inside its limit.");
             if (m_bTestPose)
