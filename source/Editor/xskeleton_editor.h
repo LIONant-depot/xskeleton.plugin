@@ -422,6 +422,7 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hH = m_Parser.addOption("PlantFeet", "1: a pull moves the whole body with both feet held where they are (hips free); 0: the pulled bone and two above it", false, 1);
                     break;
                 case kind::set:
                     m_hBone = m_Parser.addOption("Bone",     "The bone (its compiled name)", true, 1);
@@ -587,6 +588,8 @@ namespace xskeleton_editor
         std::vector<xmath::fvec3>                               m_FrozenView;               // view positions before the sandbox pose
         bool                                                    m_bPulling = false, m_bPullHover = false;
         bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
+        bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
+        std::vector<int>                                        m_FeetCache; int m_FeetHips = -1; std::size_t m_FeetFor = 0;     // (the feet found for this skeleton: PullFeet)
         xgeom_skin_editor::skin_under                           m_SkinUnder;
         xrsc::geom_skin                                         m_SkinRef;      // (the PreviewSkin being drawn)
         xrsc::skeleton                                          m_SkinSkelRef;
@@ -1011,7 +1014,8 @@ namespace xskeleton_editor
                 if (!FrA.empty()) { if (xstrtool::findI(FrA, "rot") == 0) Said = ApplyFrame(false, bSymV); else if (xstrtool::findI(FrA, "keep") == 0) Said = ApplyFrame(true, bSymV); else { m_bJFramePending = false; m_JFrameRoll = 0; } }
                 if (Chk == "1" && b >= 0) { m_JCheckT = 0; m_JCheckBone = b; }
                 {   // the console's drag (Pull) and the skin's alignment (SkinCheck): what the mouse does, measurable (Tomas 2026-11-28)
-                    std::string Pull, SkinC; GetArg(Cmd.m_Parser, Cmd.m_hPull, Pull); GetArg(Cmd.m_Parser, Cmd.m_hSkinCheck, SkinC);
+                    std::string Pull, SkinC, Plant; GetArg(Cmd.m_Parser, Cmd.m_hPull, Pull); GetArg(Cmd.m_Parser, Cmd.m_hSkinCheck, SkinC); GetArg(Cmd.m_Parser, Cmd.m_hH, Plant);
+                    if (!Plant.empty()) { m_bPlantFeet = Plant == "1"; m_bPullResolve = m_bPullHeld; Said = m_bPlantFeet ? (PullFeet().empty() ? "Feet planted: no legs found (by name or shape) - the pull keeps to its chain" : "Feet planted") : "Feet free"; }
                     if (!Pull.empty())
                     {
                         float d[3] = {};
@@ -1739,9 +1743,10 @@ namespace xskeleton_editor
             using namespace xanimation;
             m_PullBase = m_bTestPose ? m_TestPose : m_JRest;
             bool bMoved = false;
-            for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a])     // (SolvePull's chain)
+            std::vector<std::uint8_t> W; PullWritable(W);
+            for (int a = 0; a < int(W.size()); ++a)     // (SolvePull's writable joints)
             {
-                if (a >= int(m_JointRes.m_Limits.size()) || (m_bJInclude && a == m_JIncludeBone)) continue;    // (Include lifts that joint's limit)
+                if (!W[a] || a >= int(m_JointRes.m_Limits.size()) || (m_bJInclude && a == m_JIncludeBone)) continue;    // (Include lifts that joint's limit)
                 if (IsInside(m_JointRes.m_Limits[a], m_PullBase.m_Rotation[a])) continue;
                 m_PullBase.m_Rotation[a] = ClampToLimit(m_JointRes.m_Limits[a], m_PullBase.m_Rotation[a]); bMoved = true;
             }
@@ -1750,6 +1755,36 @@ namespace xskeleton_editor
             details::WorldRP(skeleton_view{ m_JParents }, m_JRest, R, Pr);
             details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, R, Pb);
             return m_FrozenView[m_PullEff] + (Pb[m_PullEff] - Pr[m_PullEff]) * S;
+        }
+
+        // The legs' feet and the hips (BodyRoles + FindWarpRig: by name, else by shape - what the compiler finds for foot IK); empty: no legs
+        const std::vector<int>& PullFeet(void) noexcept
+        {
+            if (m_FeetFor == m_JNames.size() + 1) return m_FeetCache;
+            m_FeetFor = m_JNames.size() + 1; m_FeetCache.clear(); m_FeetHips = -1;
+            const xanimation::skeleton_view SV{ m_JParents };
+            std::vector<std::string_view> Names(m_JNames.begin(), m_JNames.end());
+            const auto Rig = xanimation::FindWarpRig(SV, xanimation::BodyRoles(SV, Names, m_JRest), &m_JRest);
+            if (!Rig.valid()) return m_FeetCache;
+            m_FeetHips = Rig.m_Hips;
+            for (const auto& L : Rig.m_Legs) if (L.m_Foot >= 0) m_FeetCache.push_back(L.m_Foot);
+            return m_FeetCache;
+        }
+
+        // What a pull moves: the bone and two above it; with the feet planted, every bone from the pulled one down to the hips and each leg
+        // (the root never)
+        void PullWritable(std::vector<std::uint8_t>& W) noexcept
+        {
+            W.assign(m_JNames.size(), 0);
+            auto Mark = [&](int a) { if (a >= 0 && a < int(W.size()) && m_JParents[a] >= 0) W[a] = 1; };
+            if (m_bPlantFeet && !PullFeet().empty())
+            {
+                for (int a = m_PullBone; a >= 0; a = m_JParents[a]) Mark(a);
+                for (const int f : m_FeetCache) for (int a = f; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
+                Mark(m_FeetHips);
+                return;
+            }
+            for (int k = 0, a = m_PullBone; k < 3 && a >= 0; ++k, a = m_JParents[a]) Mark(a);
         }
 
         // The pull's request (the effector toward the held target) solved from the pose the pull started on; the same request again after
@@ -1762,11 +1797,25 @@ namespace xskeleton_editor
             details::WorldRP(skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
             ik_task T; T.m_Bone = m_PullEff; T.m_bPosition = true;
             T.m_Position = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / std::max(Scale, 1e-6f));
-            std::vector<std::uint8_t> W(m_JNames.size(), 0);
-            for (int k = 0, a = m_PullBone; k < 3 && a >= 0 && m_JParents[a] >= 0; ++k, a = m_JParents[a]) W[a] = 1;     // the bone and two above it; the root never
-            m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, { &T, 1 }, { &m_PullRep, 1 }, m_TestPose);     // (from the start pose and the last result, the better kept: no jumps between equally good poses)
+            std::vector<std::uint8_t> W; PullWritable(W);
+            std::vector<ik_task> Tk{ T }; body_ik_settings St;
+            if (m_bPlantFeet && !PullFeet().empty())
+            {   // the feet held where the pull started (position and orientation, hard: the pins come first), the hips free to move
+                std::vector<xmath::fquat> Rb; std::vector<xmath::fvec3> Pb;
+                details::WorldRP(skeleton_view{ m_JParents }, m_PullBase, Rb, Pb);
+                for (const int f : m_FeetCache) { ik_task P; P.m_Bone = f; P.m_bPosition = P.m_bOrientation = P.m_bHard = true; P.m_Position = Pb[f]; P.m_Orientation = Rb[f]; W[f] = 1; Tk.push_back(P); }
+                St.m_TranslateBone = m_FeetHips;
+            }
+            std::vector<ik_task_report> Rep(Tk.size());
+            m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, Tk, Rep, m_TestPose, St);     // (from the start pose and the last result, the better kept: no jumps between equally good poses)
+            m_PullRep = Rep[0];
             m_bTestPose = true;
             m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
+            if (Rep.size() > 1)
+            {
+                float Slide = 0; for (std::size_t i = 1; i < Rep.size(); ++i) Slide = std::max(Slide, Rep[i].m_PosMiss);
+                m_PullNote += Slide < 0.002f ? std::string("; feet held") : std::format("; a foot slid {:.1f} cm", Slide * 100.0f);
+            }
             m_AtLimit.clear();
             for (int j = int(W.size()) - 1; j >= 0; --j)
             {
@@ -2815,6 +2864,9 @@ namespace xskeleton_editor
                     ImGui::PopID();
                 }
             }
+            if (ImGui::Checkbox("Feet planted", &m_bPlantFeet)) m_bPullResolve = m_bPullHeld;
+            if (ImGui::IsItemHovered()) xeditor::hint::Text(PullFeet().empty() ? "No legs found on this skeleton (by name or by shape): a pull moves the bone and two above it."
+                                                                               : "A pull moves the whole body: both feet stay where they are, the hips move, the spine and arm bend - every joint inside its limit.");
             if (m_bTestPose)
             {
                 ImGui::TextColored(ImVec4(1, 0.85f, 0.5f, 1), "Test pose - not saved");
