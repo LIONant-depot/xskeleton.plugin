@@ -72,7 +72,7 @@ namespace xskeleton_editor
         , XSK_CP_BUTTON("Confirm", cp_frame, "Confirm the frame", m_bConfirm, "The frame drawn is right: keep it as is.")
         , obj_member<"RollDegrees", &cp_frame::m_Roll, member_help<"Roll the frame about the bone: the new frame is shown as pending (turn the range with it or keep the range).">>
         , XSK_CP_BUTTON("SnapToPose",  cp_frame, "Snap to the test pose's bend", m_bSnapPose, "Bend this joint with a test pull, then snap: the hinge axis (z) becomes the axis the pose bends about.")
-        , XSK_CP_BUTTON("SnapToClips", cp_frame, "Snap to the clips", m_bSnapClips, "The hinge axis (z) becomes the axis this joint bends about in the clips of the packages on this skeleton.")
+        , XSK_CP_BUTTON("BendAxisFromAnimations", cp_frame, "Bend axis from animations", m_bSnapClips, "The joint's bend axis (z) becomes the axis it bends about in the animations of this skeleton.")
         , XSK_CP_BUTTON_IF("TurnRange",   cp_frame, "Turn the range with the new frame", m_bTurnRange, "The pending frame turns the allowed range with it (the orange outline).", O.m_bPending)
         , XSK_CP_BUTTON_IF("KeepRange",   cp_frame, "Keep the range where it is", m_bKeepRange, "The pending frame keeps the allowed range where it is (the dotted cyan outline).", O.m_bPending)
         , XSK_CP_BUTTON_IF("CancelFrame", cp_frame, "Cancel the new frame", m_bCancel, "Forget the pending frame.", O.m_bPending)
@@ -180,13 +180,15 @@ namespace xskeleton_editor
         std::string         m_Counts, m_Counts2;
         cp_show             m_Show = cp_show::SELECTED;
         bool                m_bAnalyze = false;
+        std::vector<xrsc::anim_package> m_Animations;   // the packages SetConstraintsFromAnimations reads (empty: every package made for this skeleton)
         XPROPERTY_DEF
         ( "WholeSkeleton", cp_whole
         , obj_member<"Profile", &cp_whole::m_Profile, member_enum_span<cp_profile_v>, member_help<"The preset the joints without an override take, pinned when limits were turned on (changing it is one undo step).">>
         , obj_member<"Joints",  &cp_whole::m_Counts,  member_flags<flags::SHOW_READONLY> >
         , obj_member<"Others",  &cp_whole::m_Counts2, member_flags<flags::SHOW_READONLY>, member_help<"Generic: a soft default on a bone no preset knows - review it. Driven: a helper the rig moves - no limit needed. No limit: nobody decided yet.">>
         , obj_member<"Show",    &cp_whole::m_Show,    member_enum_span<cp_show_v>, member_help<"Which joints draw their range in the view.">>
-        , XSK_CP_BUTTON("AnalyzeClips", cp_whole, "Analyze clips...", m_bAnalyze, "Proposes wider limits where the clips on this skeleton go further; nothing changes until you apply.")
+        , obj_member<"Animations", &cp_whole::m_Animations, member_help<"The animation packages whose motion sets the constraints (empty: every package made for this skeleton)">>
+        , XSK_CP_BUTTON("SetConstraintsFromAnimations", cp_whole, "Set constraints from animations...", m_bAnalyze, "Measures how far each joint moves in the animations and proposes limits that cover it; nothing changes until you apply.")
         )
     };
 

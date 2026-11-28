@@ -17,6 +17,7 @@
 #include "plugins/xskeleton.plugin/source/Editor/xskeleton_editor_runtime.h"
 #include "plugins/xskeleton.plugin/source/Editor/xskeleton_thumbnail.h"
 #include "plugins/xskeleton.plugin/source/xskeleton_descriptor.h"
+#include "plugins/xanim_package.plugin/source/xanim_package_xgpu_rsc_loader.h"     // (xrsc::anim_package: the Constraints panel's Animations field)
 #include "plugins/xskeleton.plugin/source/xskeleton_joints.h"
 #include "dependencies/xAnimation/source/retarget/xanimation_skeleton_family.h"
 #include "plugins/xskeleton.plugin/source/Editor/xskeleton_posing_handles.h"
@@ -2638,15 +2639,18 @@ namespace xskeleton_editor
                 S.m_Package = xstrtool::To(It->path().parent_path().stem().wstring());
                 S.m_bStale = S.m_E.m_Bones != m_JNames;            // the skeleton's bones changed since that package compiled
                 S.m_bUse = !S.m_bStale;
+                if (const auto& Picks = m_CProps.m_Whole.m_Animations; std::none_of(Picks.begin(), Picks.end(), [](const auto& P) { return P.m_Instance.m_Value == 0; }) && !Picks.empty()
+                    && std::none_of(Picks.begin(), Picks.end(), [&](const auto& P) { return S.m_Package == std::format("{:016X}", P.m_Instance.m_Value); })) S.m_bUse = false;     // packages chosen: only those
                 m_FitSources.push_back(std::move(S));
             }
             std::sort(m_FitSources.begin(), m_FitSources.end(), [](const auto& A, const auto& B) { return A.m_Package < B.m_Package; });
         }
 
+        int                                                     m_FitDriven = 0, m_FitStill = 0, m_FitOutsideNow = 0, m_FitJointsOutside = 0;      // (joints kept: driven by the rig, no motion)
         std::string FitAnalyze() noexcept
         {
             using namespace xanimation;
-            m_FitRows.clear(); m_FitFrames = 0; m_FitFree = 0; m_bFitOpen = true;
+            m_FitRows.clear(); m_FitFrames = 0; m_FitFree = 0; m_FitDriven = 0; m_FitStill = 0; m_FitOutsideNow = 0; m_FitJointsOutside = 0; m_bFitOpen = true;
             if (!UpdateJoints()) return "no compiled skeleton";
             auto* pDesc = Desc();
             int nUsed = 0, nStale = 0;
@@ -2667,9 +2671,16 @@ namespace xskeleton_editor
                     for (int c = 0; c < int(S.m_E.m_Clips.size()); ++c)
                         for (int f = 0; f < S.m_E.m_Clips[c].m_nFrames; ++f) { Samples.push_back(S.m_E.m_Clips[c].m_Rotations[std::size_t(f) * N + b]); Where.push_back({ s, c, f }); }
                 }
+                if (m_JointRes.m_Source[b].starts_with("driven")) { ++m_FitDriven; continue; }      // a helper the rig moves: no limit from motion
+                {   // no motion in the animations (a virtual bone, a bone they never use): keep its limit
+                    float Most = 0; for (const auto& Q : Samples) Most = std::max(Most, 2.0f * std::acos(std::min(1.0f, std::abs(Q.Dot(Samples.front())))));
+                    if (Samples.empty() || Most < 1.0f * xskeleton_joints::deg_v) { ++m_FitStill; continue; }
+                }
+                { int Out = 0; for (const auto& Q : Samples) Out += !IsInside(L, Q, 2e-3f); m_FitOutsideNow += Out; if (Out) ++m_FitJointsOutside; }     // how the current limits fit the motion
                 jfit_row Rw; Rw.m_Bone = b;
-                Rw.m_New = ProposeExpansion(L, Samples, 2.0f * xskeleton_joints::deg_v, &Rw.m_Rep, 3.0f * xskeleton_joints::deg_v);     // real clips wander off a hinge a little
-                if (!Rw.m_Rep.m_nOutside && !Rw.m_Rep.m_nOffModel && !Rw.m_Rep.m_nSingular) continue;
+                // the whole range the animations use, plus 2 degrees; a ball's ellipse turned to follow the motion (no runtime cost)
+                Rw.m_New = FitFromSamples(L.m_Type, L.m_Rest, L.m_Frame, Samples, 2.0f * xskeleton_joints::deg_v, &Rw.m_Rep, L.m_Type == joint_type::BALL);
+                Rw.m_New.m_Relaxed = L.m_Relaxed; Rw.m_New.m_SwingY = L.m_SwingY; Rw.m_New.m_SwingZ = L.m_SwingZ; Rw.m_New.m_Twist = L.m_Twist;
                 // coverage: distinct poses (5 degree cells of the joint's swing and twist), not raw frames
                 std::set<std::tuple<int, int, int>> Cells;
                 for (const auto& Q : Samples)
@@ -2687,8 +2698,8 @@ namespace xskeleton_editor
                 m_FitRows.push_back(Rw);
             }
             m_FitKey = FitStateKey();
-            std::string T = std::format("{} package(s), {} frames; {} joint(s) would change, {} free joints (nothing to widen){}\n", nUsed, m_FitFrames
-                , std::count_if(m_FitRows.begin(), m_FitRows.end(), [](const auto& R) { return R.m_bChanges; }), m_FitFree, nStale ? std::format("; {} stale package(s) skipped", nStale) : "");
+            std::string T = std::format("{} package(s), {} frames; now {} joint(s) have frames outside their limits ({} joint-frames); {} joint(s) set from their motion; kept as they were: {} free, {} driven by the rig, {} with no motion{}\n", nUsed, m_FitFrames, m_FitJointsOutside, m_FitOutsideNow
+                , std::count_if(m_FitRows.begin(), m_FitRows.end(), [](const auto& R) { return R.m_bChanges; }), m_FitFree, m_FitDriven, m_FitStill, nStale ? std::format("; {} stale package(s) skipped", nStale) : "");
             for (const auto& Rw : m_FitRows)
                 T += std::format("  {}: {} -> {} | outside {} of {} (worst {:.1f} deg) | off-model {} | coverage {} poses{}{}\n", m_JNames[Rw.m_Bone]
                     , xskeleton_joints::Describe(m_JointRes.m_Limits[Rw.m_Bone]), xskeleton_joints::Describe(Rw.m_New), Rw.m_Rep.m_nOutside, Rw.m_Rep.m_nSamples
@@ -2698,7 +2709,7 @@ namespace xskeleton_editor
 
         std::string FitApply() noexcept
         {
-            if (m_FitRows.empty()) return "nothing to apply (Analyze clips first)";
+            if (m_FitRows.empty()) return "nothing to apply (Set constraints from animations first)";
             if (FitStateKey() != m_FitKey) return "the joints or the skeleton changed since the analysis: analyze again (stale proposal refused)";
             std::string Pk;
             for (const auto& S : m_FitSources) if (S.m_bUse && !S.m_bStale) Pk += (Pk.empty() ? "" : " ") + S.m_Package;
@@ -2713,9 +2724,13 @@ namespace xskeleton_editor
                     const bool bOld = D.findJointOverride(m_JNames[Rw.m_Bone]) != nullptr;
                     if (bOld) O = *D.findJointOverride(m_JNames[Rw.m_Bone]); else O.m_BoneName = m_JNames[Rw.m_Bone];
                     xskeleton_joints::SetOverrideFields(O, Rw.m_New, O.m_bFrameSet);
-                    if (O.m_bFrameSet) O.m_Frame = Rw.m_New.m_Frame;
+                    {   // the fit may turn the frame (the ellipse follows the motion): then the override keeps the new frame
+                        const auto& Fo = m_JointRes.m_Limits[Rw.m_Bone].m_Frame; const auto& Fn = Rw.m_New.m_Frame;
+                        if (std::abs(Fo.m_X * Fn.m_X + Fo.m_Y * Fn.m_Y + Fo.m_Z * Fn.m_Z + Fo.m_W * Fn.m_W) < 1.0f - 1e-7f) O.m_bFrameSet = true;
+                        if (O.m_bFrameSet) O.m_Frame = Rw.m_New.m_Frame;
+                    }
                     O.m_Source = xskeleton_desc::joint_source::FITTED;
-                    O.m_Provenance = std::format("fitted from clips: packages {} ({} frames)", Pk, m_FitFrames);
+                    O.m_Provenance = std::format("set from animations: packages {} ({} frames)", Pk, m_FitFrames);
                     if (bOld) *D.findJointOverride(m_JNames[Rw.m_Bone]) = O; else D.m_JointOverrides.push_back(O);
                     ++n;
                 }
@@ -2723,7 +2738,7 @@ namespace xskeleton_editor
             });
             if (!Err.empty()) return Err;
             m_FitRows.clear(); m_JointKey.clear();
-            return std::format("{} joint(s) widened to what the clips do (one undo step)", n);
+            return std::format("{} joint(s) set from the animations (one undo step)", n);
         }
 
         // the worst frame of a proposal row becomes the test pose (never saved)
@@ -3434,7 +3449,7 @@ namespace xskeleton_editor
         void RenderFitBlock() noexcept
         {
             using namespace xanimation;
-            if (ImGui::TreeNodeEx("Analyze clips (proposal)", ImGuiTreeNodeFlags_DefaultOpen))
+            if (ImGui::TreeNodeEx("Constraints from animations (proposal)", ImGuiTreeNodeFlags_DefaultOpen))
             {
                 if (m_FitSources.empty()) ImGui::TextDisabled("No package on this skeleton has evidence yet: compile a package that uses it.");
                 for (std::size_t s = 0; s < m_FitSources.size(); ++s)
@@ -3561,7 +3576,7 @@ namespace xskeleton_editor
             if (C.m_bLimitsOn && int(C.m_Whole.m_Profile) != int(pDesc->m_JointProfile))
             { static constexpr const char* Pn[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3", "Humanoid v4" }; m_JointMsg = JointCommand(std::format("JointLimits -Profile \"{}\"", Pn[int(C.m_Whole.m_Profile) % 5])); }
             m_JFilter = static_cast<joint_filter>(int(C.m_Whole.m_Show));
-            if (std::exchange(C.m_Whole.m_bAnalyze, false)) { FitLoadSources(); m_FitRows.clear(); m_bFitOpen = true; }
+            if (std::exchange(C.m_Whole.m_bAnalyze, false)) { FitLoadSources(); m_FitRows.clear(); m_bFitOpen = true; m_JointMsg = FitAnalyze(); if (!m_FitRows.empty()) m_JointMsg += "\n" + FitApply(); }
             for (auto& R : C.m_Attention)
             {
                 if (std::exchange(R.m_bA, false)) m_Selected = { R.m_Bone };
