@@ -1049,7 +1049,7 @@ namespace xskeleton_editor
                 {
                     const float a0 = k * Step * 0.5f, a1 = (k + 1) * Step * 0.5f;
                     const xmath::fvec3 i0 = P + Dir(a0, Fg, Sg) * r0, i1 = P + Dir(a1, Fg, Sg) * r0, o0 = P + Dir(a0, Fg, Sg) * r1, o1 = P + Dir(a1, Fg, Sg) * r1;
-                    Quad(i0 + Up * h, o0 + Up * h, o1 + Up * h, i1 + Up * h);           // top
+                    Quad(i0 + Up * h, i1 + Up * h, o1 + Up * h, o0 + Up * h);           // top (wound like the walls and the arrow: it read inside out)
                     Quad(o0, o0 + Up * h, o1 + Up * h, o1);                               // outer wall
                     Quad(i0, i1, i1 + Up * h, i0 + Up * h);                               // inner wall
                 }
