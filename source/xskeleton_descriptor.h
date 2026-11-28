@@ -257,6 +257,49 @@ namespace xskeleton_desc
     };
     XPROPERTY_REG(joint_override)
 
+    // a saved test pose (editor only, the compiler never reads it): a request the limits must keep allowing - re-run after every limit edit
+    struct pose_check_pin
+    {
+        std::string     m_BoneName  = {};
+        int             m_Mode      = 3;                                // 1 position, 2 rotation, 3 both
+        xmath::fvec3    m_Position  = { 0, 0, 0 };                      // model space
+        xmath::fquat    m_Rotation  = xmath::fquat::fromIdentity();
+
+        XPROPERTY_DEF
+        ( "PoseCheckPin", pose_check_pin
+        , obj_member<"BoneName", &pose_check_pin::m_BoneName >
+        , obj_member<"Mode",     &pose_check_pin::m_Mode >
+        , obj_member<"Position", &pose_check_pin::m_Position >
+        , obj_member<"Rotation", &pose_check_pin::m_Rotation >
+        )
+    };
+    XPROPERTY_REG(pose_check_pin)
+
+    struct pose_check
+    {
+        std::string                 m_Name      = {};
+        std::string                 m_BoneName  = {};                   // the pulled bone (its first child is the effector)
+        xmath::fvec3                m_Target    = { 0, 0, 0 };          // where the effector is asked to be (model space)
+        float                       m_Twist     = 0;                    // degrees about the limb
+        bool                        m_bSwivel   = false;
+        xmath::fvec3                m_Swivel    = { 0, 0, 0 };          // where the pulled bone's joint is asked to be (model space)
+        bool                        m_bPlantFeet = false;
+        std::vector<pose_check_pin> m_Pins      = {};
+
+        XPROPERTY_DEF
+        ( "PoseCheck", pose_check
+        , obj_member<"Name",      &pose_check::m_Name >
+        , obj_member<"BoneName",  &pose_check::m_BoneName >
+        , obj_member<"Target",    &pose_check::m_Target >
+        , obj_member<"Twist",     &pose_check::m_Twist >
+        , obj_member<"Swivel",    &pose_check::m_bSwivel >
+        , obj_member<"SwivelAt",  &pose_check::m_Swivel >
+        , obj_member<"PlantFeet", &pose_check::m_bPlantFeet >
+        , obj_member<"Pins",      &pose_check::m_Pins >
+        )
+    };
+    XPROPERTY_REG(pose_check)
+
     struct descriptor : xresource_pipeline::descriptor::base
     {
         using parent = xresource_pipeline::descriptor::base;
@@ -354,6 +397,7 @@ namespace xskeleton_desc
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
         std::vector<joint_override> m_JointOverrides = {};
+        std::vector<pose_check>     m_PoseChecks     = {};     // editor only: the saved test poses (re-run after every limit edit)
 
         joint_override* findJointOverride(std::string_view Bone) noexcept { for (auto& J : m_JointOverrides) if (J.m_BoneName == Bone) return &J; return nullptr; }
 
@@ -467,6 +511,7 @@ namespace xskeleton_desc
         , obj_member<"JointLimits",     &descriptor::m_JointLimits,  member_enum_span<joint_limits_mode_v>, member_help<"Off: every joint is free (as before). On: each joint has a limit - its override, else the profile's (through the bone names), else unspecified (free). Read by posing, runtime IK, validation, the nervous system and physics.">>
         , obj_member<"JointProfile",    &descriptor::m_JointProfile, member_enum_span<joint_profile_v>, member_help<"The preset the joints without an override take, pinned by version.">>
         , obj_member<"JointOverrides",  &descriptor::m_JointOverrides >
+        , obj_member<"PoseChecks",      &descriptor::m_PoseChecks, member_help<"Saved test poses (editor only): requests the joint limits must keep allowing; the Constraints panel re-runs them after every limit edit.">>
         )
     };
     XPROPERTY_VREG(descriptor)

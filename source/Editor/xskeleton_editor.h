@@ -422,6 +422,10 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hSaveCheck   = m_Parser.addOption("SaveCheck",   "<name>: the held test (pull, twist, swivel, feet, pins) saved in the skeleton; re-run after every limit edit", false, 1);
+                    m_hDeleteCheck = m_Parser.addOption("DeleteCheck", "<name>", false, 1);
+                    m_hRunChecks   = m_Parser.addOption("RunChecks",   "1: run every saved test pose now; says pass / fail each", false, 1);
+                    m_hLoadCheck   = m_Parser.addOption("LoadCheck",   "<name>: that saved test becomes the held test (shown)", false, 1);
                     m_hPin   = m_Parser.addOption("Pin", "\"<bone> [Both|Position|Rotation]\": that bone holds where it is now while anything else is pulled (the body moves around it)", false, 1);
                     m_hUnpin = m_Parser.addOption("Unpin", "<bone> or All", false, 1);
                     m_hSwivel = m_Parser.addOption("Swivel", "\"dx dy dz\" metres (model space): the elbow/knee (the selected bone's joint) dragged by that much while the hand holds - the limb swings about its line; 0: no swivel", false, 1);
@@ -454,7 +458,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -594,7 +598,9 @@ namespace xskeleton_editor
         bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
         bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
         struct pull_pin { int m_Bone = -1; int m_Mode = 3; xmath::fvec3 m_P{}; xmath::fquat m_R = xmath::fquat::fromIdentity(); };     // (mode: 1 position, 2 rotation, 3 both; model space, where it was pinned)
-        std::vector<pull_pin>                                   m_Pins; int m_PinMode = 3;      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
+        std::vector<pull_pin>                                   m_Pins; int m_PinMode = 3;
+        struct check_result { bool m_bPass = false; std::string m_Note; };
+        std::vector<check_result>                               m_CheckRes; bool m_bChecksStale = true; std::string m_CheckJointState;     // (the saved test poses' last run, and the joint state it ran on)      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
         bool                                                    m_bSwivel = false, m_bSwiveling = false, m_bSwivelHover = false;     // the elbow/knee handle (the inventory's first gap: every competitor has a pole)
         xmath::fvec3                                            m_SwivelTargetView{}, m_SwivelPlane{};
         float                                                   m_PullTwist = 0;            // the pull handle's twist about the limb (radians; 0: position only) - its ring (Tomas 2026-11-28: "the IK handle has no concept of twisting")
@@ -1038,6 +1044,18 @@ namespace xskeleton_editor
                             m_PullPlane = m_PullTargetView = BeginPullBase(S) + xmath::fvec3(d[0], d[1], d[2]) * S;      // (from the hand where the pull starts)
                             SolvePull(S); m_bPullHeld = true;
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
+                        }
+                    }
+                    {
+                        std::string Sc, Dc, Rc, Lc; GetArg(Cmd.m_Parser, Cmd.m_hSaveCheck, Sc); GetArg(Cmd.m_Parser, Cmd.m_hDeleteCheck, Dc); GetArg(Cmd.m_Parser, Cmd.m_hRunChecks, Rc); GetArg(Cmd.m_Parser, Cmd.m_hLoadCheck, Lc);
+                        if (!Sc.empty()) Said = SaveCheck(Sc);
+                        if (!Dc.empty()) Said = DeleteCheck(Dc);
+                        if (!Lc.empty()) { Said = "LoadCheck: no test pose named " + Lc; if (pDesc) for (const auto& C : pDesc->m_PoseChecks) if (C.m_Name == Lc) Said = ApplyCheck(C) ? m_PullNote : "LoadCheck: its bones are gone"; }
+                        if (Rc == "1")
+                        {
+                            RunChecks(); int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
+                            Said = std::format("{} of {} test poses pass", nPass, m_CheckRes.size());
+                            if (pDesc) for (std::size_t i = 0; i < m_CheckRes.size() && i < pDesc->m_PoseChecks.size(); ++i) Said += std::format("; {} {}: {}", m_CheckRes[i].m_bPass ? "PASS" : "FAIL", pDesc->m_PoseChecks[i].m_Name, m_CheckRes[i].m_Note);
                         }
                     }
                     std::string Pn, Upn; GetArg(Cmd.m_Parser, Cmd.m_hPin, Pn); GetArg(Cmd.m_Parser, Cmd.m_hUnpin, Upn);
@@ -1815,6 +1833,79 @@ namespace xskeleton_editor
             const auto n = std::erase_if(m_Pins, [&](const pull_pin& X) { return b < 0 || X.m_Bone == b; });
             m_bPullResolve = m_bPullHeld;
             return n ? std::format("{} pin(s) removed", n) : std::string("no pin there");
+        }
+
+        // the held test as a saved test pose (model space: the view's offsets turned back)
+        bool CaptureCheck(xskeleton_desc::pose_check& C) noexcept
+        {
+            if (!m_bPullHeld || m_PullBone < 0 || m_PullEff < 0 || m_PullEff >= int(m_FrozenView.size())) return false;
+            const float S = std::max(ViewScale(), 1e-6f);
+            std::vector<xmath::fquat> Rr; std::vector<xmath::fvec3> Pr;
+            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
+            C.m_BoneName = m_JNames[std::size_t(m_PullBone)];
+            C.m_Target = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / S);
+            C.m_Twist = m_PullTwist * 57.29578f; C.m_bSwivel = m_bSwivel;
+            C.m_Swivel = Pr[m_PullBone] + (m_SwivelTargetView - m_FrozenView[m_PullBone]) * (1.0f / S);
+            C.m_bPlantFeet = m_bPlantFeet; C.m_Pins.clear();
+            for (const auto& Pn : m_Pins) C.m_Pins.push_back({ m_JNames[std::size_t(Pn.m_Bone)], Pn.m_Mode, Pn.m_P, Pn.m_R });
+            return true;
+        }
+        // a saved test pose as the held test (solved): false when its bones are gone
+        bool ApplyCheck(const xskeleton_desc::pose_check& C) noexcept
+        {
+            auto BoneOf = [&](const std::string& Nm) { for (int i = 0; i < int(m_JNames.size()); ++i) if (m_JNames[std::size_t(i)] == Nm) return i; return -1; };
+            const int b = BoneOf(C.m_BoneName), e = b >= 0 ? FirstChild(b) : -1;
+            if (e < 0 || e >= int(m_FrozenView.size())) return false;
+            const float S = ViewScale();
+            std::vector<xmath::fquat> Rr; std::vector<xmath::fvec3> Pr;
+            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
+            m_Pins.clear();
+            for (const auto& P : C.m_Pins) if (const int pb = BoneOf(P.m_BoneName); pb >= 0) m_Pins.push_back({ pb, P.m_Mode, P.m_Position, P.m_Rotation });
+            m_bPlantFeet = C.m_bPlantFeet; m_PullBone = b; m_PullEff = e; m_bTestPose = false;
+            m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
+            BeginPullBase(S);
+            m_PullPlane = m_PullTargetView = m_FrozenView[e] + (C.m_Target - Pr[e]) * S;
+            m_PullTwist = C.m_Twist / 57.29578f; m_bSwivel = C.m_bSwivel; m_SwivelTargetView = m_FrozenView[b] + (C.m_Swivel - Pr[b]) * S;
+            SolvePull(S); m_bPullHeld = true;
+            return true;
+        }
+        // every saved test pose, run on the current limits; the user's held test is put back after
+        void RunChecks() noexcept
+        {
+            auto* pDesc = Desc();
+            m_CheckRes.clear(); m_bChecksStale = false;
+            if (!pDesc || pDesc->m_PoseChecks.empty() || m_FrozenView.empty()) return;
+            m_CheckJointState = xskeleton_joints::JointState(*pDesc);
+            const auto Keep = std::make_tuple(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase);
+            for (const auto& C : pDesc->m_PoseChecks)
+            {
+                check_result Rz;
+                if (!ApplyCheck(C)) Rz.m_Note = "its bones are gone";
+                else
+                {
+                    Rz.m_bPass = m_PullRep.m_Status == xanimation::ik_status::REACHED && m_PullNote.find("slid") == std::string::npos;
+                    Rz.m_Note = m_PullNote; for (const auto& [j, F] : m_AtLimit) Rz.m_Note += std::format("; {} {}", m_JNames[std::size_t(j)], F);
+                }
+                m_CheckRes.push_back(std::move(Rz));
+            }
+            std::tie(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase) = Keep;
+            m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
+        }
+        std::string SaveCheck(std::string Name) noexcept
+        {
+            xskeleton_desc::pose_check C;
+            if (!CaptureCheck(C)) return "Save test: pull a bone first (the held test is what is saved)";
+            if (Name.empty()) { auto* pD = Desc(); Name = std::format("{} test {}", C.m_BoneName, pD ? pD->m_PoseChecks.size() + 1 : 1); }
+            C.m_Name = Name;
+            const auto Err = CommitJointEdit("Save test pose " + Name, [&](desc& D) { std::erase_if(D.m_PoseChecks, [&](const auto& X) { return X.m_Name == Name; }); D.m_PoseChecks.push_back(C); return std::string{}; });
+            m_bChecksStale = true;
+            return Err.empty() ? "saved test pose " + Name : "Save test: " + Err;
+        }
+        std::string DeleteCheck(const std::string& Name) noexcept
+        {
+            const auto Err = CommitJointEdit("Delete test pose " + Name, [&](desc& D) { return std::erase_if(D.m_PoseChecks, [&](const auto& X) { return X.m_Name == Name; }) ? std::string{} : std::string("no test pose named ") + Name; });
+            m_bChecksStale = true;
+            return Err.empty() ? "deleted test pose " + Name : "Delete test: " + Err;
         }
 
         // the elbow/knee handle's grab: a pull is held from the hand where it is, then the joint follows the mouse (a soft goal: the hand wins)
@@ -3169,6 +3260,32 @@ namespace xskeleton_editor
             if (ImGui::Button("Reset to Auto")) JointCommand(std::format("JointReset -Bone {}{}", xeditor::Quote(Name), Mir));
             if (Other >= 0 && Other != b) { ImGui::SameLine(); if (ImGui::Button("Mirror to other side")) MirrorJoint(Name); }
                     }();
+            }
+            {   // the saved test poses: re-run whenever the limits changed (any joint edit, undo included)
+                if (pDesc && !pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
+                int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
+                const std::size_t nC = pDesc ? pDesc->m_PoseChecks.size() : 0;
+                if (ImGui::CollapsingHeader(nC ? std::format("Test poses: {} of {} pass###checks", nPass, nC).c_str() : "Test poses (none saved)###checks", nC && nPass < int(nC) ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+                {
+                    ImGui::BeginDisabled(!m_bPullHeld);
+                    if (ImGui::SmallButton("Save the current test")) m_JointMsg = SaveCheck("");
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered()) xeditor::hint::Text(m_bPullHeld ? "Saves this pull (target, twist, swivel, feet, pins) in the skeleton: every later limit change re-runs it and says if it still passes."
+                                                                                : "Pull a bone first: the held test is what is saved.");
+                    for (std::size_t i = 0; pDesc && i < pDesc->m_PoseChecks.size(); ++i)
+                    {
+                        const auto& C = pDesc->m_PoseChecks[i];
+                        const bool bPass = i < m_CheckRes.size() && m_CheckRes[i].m_bPass;
+                        ImGui::PushID(int(i) + 7000);
+                        if (ImGui::SmallButton("x")) { m_JointMsg = DeleteCheck(C.m_Name); ImGui::PopID(); break; }
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("Delete this test pose (one undo step).");
+                        ImGui::SameLine(); ImGui::TextColored(bPass ? ImVec4(0.55f, 1, 0.55f, 1) : ImVec4(1, 0.5f, 0.45f, 1), bPass ? "PASS" : "FAIL");
+                        ImGui::SameLine();
+                        if (ImGui::Selectable(C.m_Name.c_str(), false)) { const auto Nm = C.m_Name; ApplyCheck(C); m_JointMsg = "loaded test pose " + Nm; }
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", (std::string("Click: show it (it becomes the held test).\n") + (i < m_CheckRes.size() ? m_CheckRes[i].m_Note : std::string())).c_str());
+                        ImGui::PopID();
+                    }
+                }
             }
             if (ImGui::CollapsingHeader("Test (drag the orange handle; its ring twists)###test", ImGuiTreeNodeFlags_DefaultOpen))
             {

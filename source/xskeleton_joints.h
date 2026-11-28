@@ -154,6 +154,13 @@ namespace xskeleton_joints
                 , O.m_Frame.m_X, O.m_Frame.m_Y, O.m_Frame.m_Z, O.m_Frame.m_W, O.m_HingeMin, O.m_HingeMax, int(O.m_SwingY), int(O.m_SwingZ), int(O.m_Twist)
                 , O.m_SwingCentre.m_X, O.m_SwingCentre.m_Y, O.m_SwingRadius.m_X, O.m_SwingRadius.m_Y, O.m_TwistCentre, O.m_TwistHalf, int(O.m_Review), Clean(O.m_ReviewedHash), Clean(O.m_Provenance)
                 , O.m_Relaxed.m_X, O.m_Relaxed.m_Y, O.m_Relaxed.m_Z, O.m_Tone);     // the relaxed pose and tone (C64): 14 fields; 12 = older text
+        for (const auto& C : D.m_PoseChecks)        // the saved test poses: CHECK lines (pins: name:mode:x y z:x y z w, ';' between)
+        {
+            std::string Pins;
+            for (const auto& P : C.m_Pins) Pins += std::format("{}{}:{}:{} {} {}:{} {} {} {}", Pins.empty() ? "" : ";", Clean(P.m_BoneName), P.m_Mode, P.m_Position.m_X, P.m_Position.m_Y, P.m_Position.m_Z, P.m_Rotation.m_X, P.m_Rotation.m_Y, P.m_Rotation.m_Z, P.m_Rotation.m_W);
+            S += std::format("CHECK\t{}\t{}\t{} {} {}\t{}\t{} {} {} {}\t{}\t{}\n", Clean(C.m_Name), Clean(C.m_BoneName), C.m_Target.m_X, C.m_Target.m_Y, C.m_Target.m_Z, C.m_Twist
+                            , int(C.m_bSwivel), C.m_Swivel.m_X, C.m_Swivel.m_Y, C.m_Swivel.m_Z, int(C.m_bPlantFeet), Pins);
+        }
         return S;
     }
     inline bool ApplyJointState(xskeleton_desc::descriptor& D, std::string_view S)
@@ -165,10 +172,31 @@ namespace xskeleton_joints
         const auto H = Nums(Fields(Lines[0]).size() == 2 ? Fields(Lines[0])[0] + " " + Fields(Lines[0])[1] : "");
         if (H.size() != 2) return false;
         std::vector<xskeleton_desc::joint_override> V;
+        std::vector<xskeleton_desc::pose_check> Checks;
         for (std::size_t i = 1; i < Lines.size(); ++i)
         {
             if (Lines[i].empty()) continue;
             const auto F = Fields(Lines[i]);
+            if (F[0] == "CHECK")
+            {
+                if (F.size() != 8) return false;
+                xskeleton_desc::pose_check C; C.m_Name = F[1]; C.m_BoneName = F[2];
+                const auto T = Nums(F[3]), Tw = Nums(F[4]), Sw = Nums(F[5]), Pf = Nums(F[6]);
+                if (T.size() != 3 || Tw.size() != 1 || Sw.size() != 4 || Pf.size() != 1) return false;
+                C.m_Target = { T[0], T[1], T[2] }; C.m_Twist = Tw[0]; C.m_bSwivel = Sw[0] != 0; C.m_Swivel = { Sw[1], Sw[2], Sw[3] }; C.m_bPlantFeet = Pf[0] != 0;
+                for (std::size_t a = 0; a < F[7].size();)
+                {
+                    auto b = F[7].find(';', a); if (b == std::string::npos) b = F[7].size();
+                    const std::string One = F[7].substr(a, b - a); a = b + 1;
+                    const auto c1 = One.find(':'), c2 = One.find(':', c1 + 1), c3 = One.find(':', c2 + 1);
+                    if (c1 == std::string::npos || c2 == std::string::npos || c3 == std::string::npos) return false;
+                    const auto Md = Nums(One.substr(c1 + 1, c2 - c1 - 1)), Ps = Nums(One.substr(c2 + 1, c3 - c2 - 1)), Rq = Nums(One.substr(c3 + 1));
+                    if (Md.size() != 1 || Ps.size() != 3 || Rq.size() != 4) return false;
+                    C.m_Pins.push_back({ One.substr(0, c1), int(Md[0]), { Ps[0], Ps[1], Ps[2] }, xmath::fquat(Rq[0], Rq[1], Rq[2], Rq[3]) });
+                }
+                Checks.push_back(std::move(C));
+                continue;
+            }
             if (F.size() != 12 && F.size() != 14) return false;
             xskeleton_desc::joint_override O;
             const auto Fr = Nums(F[4]), Hi = Nums(F[5]), Ax = Nums(F[6]), Sw = Nums(F[7]), Tw = Nums(F[8]), Head = Nums(F[1] + " " + F[2] + " " + F[3] + " " + F[9]);
@@ -190,6 +218,7 @@ namespace xskeleton_joints
         }
         D.m_JointLimits = static_cast<xskeleton_desc::joint_limits_mode>(int(H[0])); D.m_JointProfile = static_cast<xskeleton_desc::joint_profile>(int(H[1]));
         D.m_JointOverrides = std::move(V);
+        D.m_PoseChecks = std::move(Checks);
         return true;
     }
 
