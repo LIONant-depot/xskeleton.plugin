@@ -3500,6 +3500,7 @@ namespace xskeleton_editor
             m_ConstraintsInspector.Show();
             m_bCPCommitted = !ImGui::IsAnyItemActive();      // (an edit is applied when it ends - a drag is not an undo step per frame)
             ApplyConstraints();
+            m_Scene.m_State.m_bHideLabel = !m_CProps.m_bShowLabels;      // (the camera globe's distance words follow Show labels too)
         }
 
         void SyncConstraints() noexcept
