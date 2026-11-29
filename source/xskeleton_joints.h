@@ -240,5 +240,19 @@ namespace xskeleton_joints
         }
         }
     }
+
+    // The body roles and legs (R187/R188): Auto guesses them (names, else shape - as before); Custom takes the descriptor's Limbs list as it
+    // is (nothing guessed; empty = no legs). The compiler and the editor both call this, so the editor and Play agree. Why: limbs not used.
+    struct body_rig { std::vector<std::uint8_t> m_Roles; xanimation::warp_rig m_Rig; std::vector<std::string> m_Why; };
+    inline body_rig ResolveBodyRig(const xskeleton_desc::descriptor& D, const xanimation::skeleton_view& SV, std::span<const std::string_view> Names, const xanimation::pose& Rest)
+    {
+        body_rig B; B.m_Roles = xanimation::BodyRoles(SV, Names, Rest);
+        if (D.m_LimbSetup != xskeleton_desc::limb_setup::CUSTOM) { B.m_Rig = xanimation::FindWarpRig(SV, B.m_Roles, &Rest); return B; }
+        std::vector<xanimation::limb_def> L; L.reserve(D.m_Limbs.size());
+        for (const auto& E : D.m_Limbs) L.push_back({ E.m_Start, E.m_End, E.m_Use == xskeleton_desc::limb_use::PLANT });
+        B.m_Why = xanimation::ApplyLimbs(B.m_Roles, SV, Names, D.m_BodyBone, L);
+        B.m_Rig = xanimation::FindWarpRig(SV, B.m_Roles);       // (no rest: nothing guessed by shape)
+        return B;
+    }
 }
 #endif

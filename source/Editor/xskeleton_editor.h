@@ -1864,6 +1864,7 @@ namespace xskeleton_editor
             }
             for (auto& W : m_Scaled) W.m_Position = W.m_Position * Scale;
             if (m_bJointsMode) ApplyJointPose(Scale);
+            else if (m_Settings.m_bShowSkin) { const bool bTest = m_bTestPose; m_bTestPose = false; ApplyJointPose(Scale); m_bTestPose = bTest; }     // (the preview skin needs the rest pose in every mode: it drew only in Constraints mode)
             m_Scene.UpdateView(Min, Avail.x, Avail.y);
 
             // Hover and click: a ray from the mouse against the bones' solid shapes. Matches the original
@@ -2173,11 +2174,13 @@ namespace xskeleton_editor
         // The legs' feet and the hips (BodyRoles + FindWarpRig: by name, else by shape - what the compiler finds for foot IK); empty: no legs
         const std::vector<int>& PullFeet(void) noexcept
         {
-            if (m_FeetFor == m_JNames.size() + 1) return m_FeetCache;
-            m_FeetFor = m_JNames.size() + 1; m_FeetCache.clear(); m_FeetHips = -1;
+            std::size_t Key = m_JNames.size() + 1;      // (the limbs change it: the cache follows an edit of LimbSetup / BodyBone / Limbs)
+            if (const auto* pD = Desc()) { Key ^= std::hash<std::string>{}(pD->m_BodyBone) + std::size_t(pD->m_LimbSetup) * 31; for (const auto& L : pD->m_Limbs) Key = Key * 131 ^ std::hash<std::string>{}(L.m_Start + "|" + L.m_End) ^ std::size_t(L.m_Use); }
+            if (m_FeetFor == Key) return m_FeetCache;
+            m_FeetFor = Key; m_FeetCache.clear(); m_FeetHips = -1;
             const xanimation::skeleton_view SV{ m_JParents };
             std::vector<std::string_view> Names(m_JNames.begin(), m_JNames.end());
-            const auto Rig = xanimation::FindWarpRig(SV, xanimation::BodyRoles(SV, Names, m_JRest), &m_JRest);
+            const auto Rig = xskeleton_joints::ResolveBodyRig(Desc() ? *Desc() : xskeleton_desc::descriptor{}, SV, Names, m_JRest).m_Rig;
             if (!Rig.valid()) return m_FeetCache;
             m_FeetHips = Rig.m_Hips;
             for (const auto& L : Rig.m_Legs) if (L.m_Foot >= 0) m_FeetCache.push_back(L.m_Foot);

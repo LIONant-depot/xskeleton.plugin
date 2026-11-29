@@ -172,6 +172,36 @@ namespace xskeleton_desc
     };
     XPROPERTY_REG(mask_group)
 
+    // IK limbs (R187/R188): a parent chain from Start down to End and what its end does. Auto: the guess (bone names, else shape);
+    // Custom: this list is the truth, even empty (no limb IK - a door). Foot IK uses Plant limbs of three bones (thigh -> calf -> foot).
+    enum class limb_setup : std::uint8_t { AUTO, CUSTOM };
+    static constexpr auto limb_setup_v = std::array
+    { xproperty::settings::enum_item("Auto (guessed)", limb_setup::AUTO)
+    , xproperty::settings::enum_item("Custom (this list)", limb_setup::CUSTOM)
+    };
+    enum class limb_use : std::uint8_t { PLANT, REACH, NONE };
+    static constexpr auto limb_use_v = std::array
+    { xproperty::settings::enum_item("Plant", limb_use::PLANT)
+    , xproperty::settings::enum_item("Reach", limb_use::REACH)
+    , xproperty::settings::enum_item("None",  limb_use::NONE)
+    };
+    struct limb
+    {
+        std::string m_Name  = {};
+        std::string m_Start = {};
+        std::string m_End   = {};
+        limb_use    m_Use   = limb_use::PLANT;
+
+        XPROPERTY_DEF
+        ( "Limb", limb
+        , obj_member<"Name",  &limb::m_Name,  member_help<"A label for you (Left leg, Front left paw, Tail)">>
+        , obj_member<"Start", &limb::m_Start, member_help<"The first bone of the chain (a thigh)">>
+        , obj_member<"End",   &limb::m_End,   member_help<"The last bone of the chain (a foot); it must be under Start">>
+        , obj_member<"Use",   &limb::m_Use,   member_enum_span<limb_use_v>, member_help<"Plant: the end stays on the ground (foot IK). Reach: the end goes to targets (a hand). None: no IK on it">>
+        )
+    };
+    XPROPERTY_REG(limb)
+
     //--------------------------------------------------------------------------------------
     // Joint limits (xLION_Docs animation_skeleton_joints_design_v2): the skeleton owns ONE accepted limit model. Off by default: a skeleton
     // without limits behaves as before (every joint free) until someone turns them on. On: every bone resolves from its override, else
@@ -412,6 +442,9 @@ namespace xskeleton_desc
         bool                        m_bCompactTree  = false;  // the bone tree is too deep for xproperty's paths: RootBone is empty in the properties, the tree follows as the "BoneOverrides" table
         joint_limits_mode           m_JointLimits   = joint_limits_mode::OFF;       // Off: every joint free, as before (existing skeletons stay off until turned on)
         skeleton_template           m_Template      = skeleton_template::AUTO;      // the family template: Auto detects it (suggests only; nothing is changed by it)
+        limb_setup                  m_LimbSetup     = limb_setup::AUTO;   // R187/R188: Auto = the guess (as before); Custom = m_Limbs is the truth, even empty
+        std::string                 m_BodyBone      = {};                 // Custom: the bone that moves when the feet stay planted (the hips); empty: none
+        std::vector<limb>           m_Limbs         = {};
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
         std::vector<joint_override> m_JointOverrides = {};
         std::vector<pose_check>     m_PoseChecks     = {};     // editor only: the saved test poses (re-run after every limit edit)
@@ -527,6 +560,9 @@ namespace xskeleton_desc
         , obj_member<"CompactTree",     &descriptor::m_bCompactTree, member_flags<flags::DONT_SHOW> >
         , obj_member<"JointLimits",     &descriptor::m_JointLimits,  member_enum_span<joint_limits_mode_v>, member_help<"Off: every joint is free (as before). On: each joint has a limit - its override, else the profile's (through the bone names), else unspecified (free). Read by posing, runtime IK, validation, the nervous system and physics.">>
         , obj_member<"Template",        &descriptor::m_Template, member_enum_span<skeleton_template_v>, member_help<"The skeleton family template: Auto (detect it), None, or a family. It suggests a setup and says what the skeleton is ready for; it changes nothing by itself">>
+        , obj_member<"LimbSetup",       &descriptor::m_LimbSetup, member_enum_span<limb_setup_v>, member_help<"Auto: the IK limbs are guessed (bone names, else shape). Custom: the Limbs list below is used as it is - nothing guessed; an empty list means no limb IK">>
+        , obj_member<"BodyBone",        &descriptor::m_BodyBone, member_help<"Custom: the bone that moves when the feet stay planted (usually the hips)">>
+        , obj_member<"Limbs",           &descriptor::m_Limbs, member_help<"Custom: the IK limbs. Foot IK uses each Plant limb of three bones (thigh -> calf -> foot)">>
         , obj_member<"JointProfile",    &descriptor::m_JointProfile, member_enum_span<joint_profile_v>, member_help<"The preset the joints without an override take, pinned by version.">>
         , obj_member<"JointOverrides",  &descriptor::m_JointOverrides >
         , obj_member<"PoseChecks",      &descriptor::m_PoseChecks, member_help<"Saved test poses (editor only): requests the joint limits must keep allowing; the Constraints panel re-runs them after every limit edit.">>

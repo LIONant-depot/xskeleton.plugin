@@ -314,8 +314,9 @@ namespace xskeleton_compiler
                 Rest.m_Position[i] = Bones[i].m_BindTranslation; Rest.m_Rotation[i] = Bones[i].m_BindRotation.NormalizeSafeCopy(); Rest.m_Scale[i] = Bones[i].m_BindScale;
             }
             const xanimation::skeleton_view SV{ Parents };
-            const auto Roles = xanimation::BodyRoles(SV, Names, Rest);
-            const auto Rig = xanimation::FindWarpRig(SV, Roles, &Rest);      // (with the rest: legs by shape when names find none - real creature rigs, phase D)
+            const auto Body = xskeleton_joints::ResolveBodyRig(m_Descriptor, SV, Names, Rest);     // (Auto: names, else shape; Custom: the Limbs list)
+            const auto& Roles = Body.m_Roles; const auto& Rig = Body.m_Rig;
+            for (const auto& W : Body.m_Why) LogMessage(xresource_pipeline::msg_type::WARNING, "Limbs: " + W);
             const bool bHead = std::find(Roles.begin(), Roles.end(), std::uint8_t(xanimation::bone_slot::HEAD)) != Roles.end();
             if (!Rig.valid() && !bHead)
             {
