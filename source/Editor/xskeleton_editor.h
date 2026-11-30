@@ -670,7 +670,7 @@ namespace xskeleton_editor
         view_settings                                           m_Settings;
         xeditor::inspector_panel                                m_SettingsInspector{ "Skeleton View" };
         xeditor::inspector_panel                                m_TestInspector{ "Test pose" };     // the left panel's Constraints / IK item (R197: debug lives on the left)
-        xeditor::inspector_panel                                m_ConstraintsInspector{ "Constraints" };
+        xeditor::inspector_panel                                m_ConstraintsInspector{ "Joint Limits" };
         xeditor::inspector_panel                                m_SetupInspector{ "Skeleton Template" };
         template_panel                                          m_TemplateUI;
         bool                                                    m_bTemplateStale = false;
@@ -856,7 +856,7 @@ namespace xskeleton_editor
             AddPanel("Skeleton Viewport",  dock::center, [this] { RenderViewport(); }, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             AddPanel("Bone Hierarchy",     dock::right,  [this] { RenderHierarchy(); });
             AddPanel("Description",        dock::right,  [this] { m_DescriptorInspector.Show(); });
-            AddPanel("Constraints",        dock::right,  [this] { RenderConstraintsPanel(); });
+            AddPanel("Joint Limits",       dock::right,  [this] { RenderConstraintsPanel(); });      // (was "Constraints": Tomas 2026-11-30 - engines use the word for runtime aim/parent constraints)
             AddPanel("IK",                 dock::right,  [this] { RenderIKPanel(); });
 
             m_bReady = pDevice && m_Scene.Init(*pDevice);
@@ -1875,6 +1875,7 @@ namespace xskeleton_editor
         void RenderViewport() noexcept
         {
             m_CameraToolbar.Render(ImGui::GetContentRegionAvail(), m_Scene.m_State, [this] { RenderViewportBody(); }
+                                  , [this](bool) { (void)EditModeCombo(110.0f); return true; }      // (R197: the mode leads the toolbar of the view where the editing happens)
                                   , [this](bool bHorizontal, float ButtonHeight)
                                     {
                                         xeditor::scale_reference::Button(bHorizontal, ButtonHeight);
@@ -2957,7 +2958,7 @@ namespace xskeleton_editor
                 m_JCheckLabel = std::format("Checking {} ({}/{}): {}", m_JNames[m_JCheckBone], Ph + 1, nAxes + 1, m_JCheckLabel);
             }
             else if (Ph == nAxes) m_JCheckLabel = std::format("Checking {} ({}/{}): the other side (ghost) should mirror it", m_JNames[m_JCheckBone], nAxes + 1, nAxes + 1);
-            else { m_JCheckT = -2; m_bTestPose = false; m_JCheckLabel = std::format("Did {} look right? Mark it reviewed in the Constraints panel.", m_JNames[m_JCheckBone]); }
+            else { m_JCheckT = -2; m_bTestPose = false; m_JCheckLabel = std::format("Did {} look right? Mark it reviewed in the Joint Limits panel.", m_JNames[m_JCheckBone]); }
         }
 
         // a limit's shape: a ball's swing ring (spokes) and twist arc, a hinge's arc; dashed while not reviewed
@@ -3089,9 +3090,9 @@ namespace xskeleton_editor
                 pDraw->AddRectFilled(ImVec2(P.x - 3, P.y - 2), ImVec2(P.x + Sz.x + 3, P.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f);
                 pDraw->AddText(P, Col, S.c_str());
             };
-            const auto Status = std::format("{} - limits {} - {}", m_EditMode == edit_ik_v ? "IK" : "Constraints", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
+            const auto Status = m_EditMode == edit_ik_v ? std::string(m_bTestPose ? "IK - test pose, not saved (Reset it in Test pose, left)" : "IK - drag the orange handle to pull a bone; Feet planted (Test pose, left) holds the Plant limbs") : std::format("Joint limits {} - {}", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
                                            , m_bJInclude ? "INCLUDE THIS POSE: pull the chain; only this joint's limit is lifted (Include / Cancel in the panel)"
-                                           : m_bTestPose ? "preview pose, not saved (Reset test pose in the Constraints panel)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
+                                           : m_bTestPose ? "preview pose, not saved (Reset it in Test pose, left)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
             Text(ImVec2(Min.x + 8, Min.y + 8), IM_COL32(255, 230, 150, 255), Status);
             if (m_JCheckT != -1 && !m_JCheckLabel.empty()) Text(ImVec2(Min.x + 8, Min.y + 30), IM_COL32(170, 230, 255, 255), m_JCheckLabel);
 
@@ -3100,8 +3101,9 @@ namespace xskeleton_editor
             auto Reviewed = [&](int j) { const auto* pO = pDesc->findJointOverride(m_JNames[j]); return pO && pO->m_Review == xskeleton_desc::joint_review::REVIEWED; };
             auto LocalOf  = [&](int j) { return m_bTestPose && j < m_TestPose.count() ? m_TestPose.m_Rotation[j] : m_JRest.m_Rotation[j]; };
 
+            const bool bLimits = m_EditMode != edit_ik_v;      // (Tomas 2026-11-30: "When Editing IK we should not see the Constraints in the viewport")
             // the filter: other joints drawn thin, no handles (Selected: only the selected joint)
-            if (m_JFilter != joint_filter::SELECTED)
+            if (bLimits && m_JFilter != joint_filter::SELECTED)
             {
                 std::vector<std::uint8_t> Show(m_JNames.size(), 0);
                 if (m_JFilter == joint_filter::ALL) std::fill(Show.begin(), Show.end(), std::uint8_t(1));
@@ -3129,6 +3131,7 @@ namespace xskeleton_editor
             const bool  bReviewed = Reviewed(b);
             const ImU32 Base = bReviewed ? IM_COL32(120, 230, 140, 255) : IM_COL32(120, 190, 255, 255);
 
+            if (bLimits) {      // (IK mode: none of the limit drawing below)
             // the limit shown: the drag's preview, the Include proposal (over the old one, dimmed), a pending frame, or the resolved limit
             if (m_bJInclude && m_JIncludeBone == b) UpdateIncludeProposal();
             const auto& Resolved = m_JointRes.m_Limits[b];
@@ -3310,6 +3313,7 @@ namespace xskeleton_editor
                 }
             }
 
+            }   // (bLimits)
             // the test pull: the handle at the end of the selected bone (its first child); a held pull keeps its handle where it is (the hand), so
             // selecting the joint at its stop to fix it does not move the handle away (Tomas 2026-11-28)
             if (m_bPullHeld && !m_bPulling)      // a joint outside the held pull's chain selected: the pull is let go (its handle was left on the other arm)
@@ -3527,28 +3531,16 @@ namespace xskeleton_editor
         // view draws (Constraints: the limits and the pull; IK: the limbs coloured and the pull) and what the left panel adds (the test pose).
         //----------------------------------------------------------------------------------------
         static constexpr int edit_bones_v = 0, edit_constraints_v = 1, edit_ik_v = 2;
-        static constexpr std::array<const char*, 3> edit_modes_v{ "Bones", "Constraints", "IK" };
+        static constexpr std::array<const char*, 3> edit_modes_v{ "Bones", "Joint Limits", "IK" };
         static constexpr std::array<const char*, 3> edit_help_v{ "The bones themselves: names, kinds, sockets, LOD, layers (the Bone Hierarchy and Description)"
-                                                               , "The joint limits: the selected bone's limit drawn on it (drag its handles); pull a bone to test them (the test pose, left)"
-                                                               , "The IK limbs: each limb coloured in the view and named in the Bone Hierarchy's IK column (right-click a bone: IK); pull a bone to see them work (the test pose, left)" };
+                                                               , "The joint limits: the selected bone's limit drawn on it (drag its handles); pull a bone to test them (Test pose, left)"
+                                                               , "The IK limbs: each limb coloured in the view and named in the Bone Hierarchy's IK column (right-click a bone: IK); pull a bone to see them work (Test pose, left); no joint limits drawn" };
         std::span<const char* const> EditModes()    const noexcept override { return edit_modes_v; }
         std::span<const char* const> EditModeHelp() const noexcept override { return edit_help_v; }
         void OnEditMode(int, int To) noexcept override
         {
             const bool bJoints = To != edit_bones_v;
             if (bJoints != m_bJointsMode) { m_bJointsMode = bJoints; if (bJoints) EnterJoints(); else LeaveJoints(); }
-        }
-        void EditModeTools() noexcept override
-        {
-            if (m_EditMode == edit_bones_v) { ImGui::TextDisabled("pick Constraints or IK to pose the skeleton"); return; }
-            bool bFeet = FeetPlanted();
-            if (ImGui::Checkbox("Feet planted", &bFeet)) m_JointMsg = SetPlantFeet(bFeet);
-            if (ImGui::IsItemHovered()) xeditor::hint::Text("A pull moves the whole body: the Plant limbs stay where they are, the body bone moves");
-            ImGui::SameLine(0, 10);
-            if (ImGui::Button("Reset pose")) m_CProps.m_Test.m_bReset = true;
-            if (ImGui::IsItemHovered()) xeditor::hint::Text("The test pose goes back to rest (nothing of it is saved)");
-            ImGui::SameLine(0, 10);
-            ImGui::TextDisabled("drag the orange handle to pull a bone");
         }
         void RenderSkeletonView() noexcept
         {

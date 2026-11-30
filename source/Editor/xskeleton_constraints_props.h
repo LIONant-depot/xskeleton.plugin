@@ -149,7 +149,7 @@ namespace xskeleton_editor
         std::vector<cp_row> m_Pins, m_AtStop;
         bool                m_bPin = false, m_bClearPins = false, m_bReset = false;
         XPROPERTY_DEF
-        ( "Test", cp_test
+        ( "TestPose", cp_test
         , obj_member<"ShowLabels",  &cp_test::m_bShowLabels, member_help<"Show the words in the view (handle names, the joint summary, Relaxed, Twist now, pin, swivel, pull). Off when they get in the way; pointing at a handle still explains it.">>
         , obj_member<"FeetPlanted", &cp_test::m_bFeetPlanted, member_help<"A pull moves the whole body: both feet stay where they are, the hips move - every joint inside its limit.">>
         , obj_member<"DragAlong",   &cp_test::m_DragAlong,   member_enum_span<cp_drag_v>, member_help<"Free: the orange handle follows the mouse on the plane facing the camera. X, Y, Z: only along that axis.">>
@@ -214,7 +214,7 @@ namespace xskeleton_editor
         cp_whole            m_Whole;
         cp_from_anims       m_FromAnims;
         XPROPERTY_DEF
-        ( "Constraints", constraints_props
+        ( "JointLimits", constraints_props
         , obj_member<"LimitsOn",        &constraints_props::m_bLimitsOn, member_help<"Off: what you see is a preview (compiled skeletons have no limits). On: the limits are compiled; the profile is pinned.">>
         , obj_member<"Message",         &constraints_props::m_Message, member_flags<flags::SHOW_READONLY>, member_dynamic_flags<+[](const constraints_props& O) { xproperty::flags::type F{}; F.m_bDontShow = O.m_Message.empty(); return F; }> >
         , obj_member<"Selected",        &constraints_props::m_Sel >
