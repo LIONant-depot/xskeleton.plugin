@@ -125,7 +125,7 @@ namespace xskeleton_editor
 
     struct cp_row       // one line of a list: a label, a detail and up to two buttons
     {
-        std::string m_Label, m_Detail;
+        std::string m_Label, m_Detail, m_BLabel;     // (m_BLabel: the second button's words; empty: Confirm / delete)
         int         m_Bone = -1, m_Index = -1;
         bool        m_bA = false, m_bB = false, m_bHasB = false;
         XPROPERTY_DEF
@@ -133,7 +133,7 @@ namespace xskeleton_editor
         , obj_member<"Name",   &cp_row::m_Label,  member_flags<flags::SHOW_READONLY> >
         , obj_member<"Detail", &cp_row::m_Detail, member_flags<flags::SHOW_READONLY> >
         , XSK_CP_BUTTON("Select", cp_row, "Select / show", m_bA, "Select it (a test pose: show it as the held test).")
-        , obj_member< "Action", +[](cp_row& O, bool bRead, std::string& V) { if (bRead) V = O.m_bHasB ? "Confirm / delete" : "-"; else if (O.m_bHasB) O.m_bB = true; }, member_ui<std::string>::button<>
+        , obj_member< "Action", +[](cp_row& O, bool bRead, std::string& V) { if (bRead) V = O.m_bHasB ? (O.m_BLabel.empty() ? std::string("Confirm / delete") : O.m_BLabel) : std::string("-"); else if (O.m_bHasB) O.m_bB = true; }, member_ui<std::string>::button<>
                     , member_help<"Needs attention: confirm the frame drawn. A test pose: delete it (one undo step).">
                     , member_dynamic_flags<+[](const cp_row& O) { xproperty::flags::type F{}; F.m_bDontShow = !O.m_bHasB; return F; }> >
         )

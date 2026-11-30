@@ -801,7 +801,7 @@ namespace xskeleton_editor
         bool                                                    m_bPullHeld = false, m_bPullResolve = false, m_bTestJointsSeen = false;     // Test -> Adjust -> Retest: the last pull is kept; a limit edit solves it again
         bool                                                    m_bPlantFeet = false;       // a pull moves the whole body, the feet held (the first demo: plan ik_best_balance)
         struct pull_pin { int m_Bone = -1; int m_Mode = 3; xmath::fvec3 m_P{}; xmath::fquat m_R = xmath::fquat::fromIdentity(); };     // (mode: 1 position, 2 rotation, 3 both; model space, where it was pinned)
-        std::vector<pull_pin>                                   m_Pins; int m_PinMode = 3;
+        std::vector<pull_pin>                                   m_Pins; int m_PinMode = 3; int m_PinHover = -1; std::vector<std::pair<int, ImVec2>> m_PinHeads;     // (m_PinHeads: each pin's head on screen, as last drawn - the JointsView report; (m_PinHover: the pin whose head the mouse is on - a click removes it)
         int                                                     m_PullAxis = 0;     // 0 free (the camera plane), 1 x, 2 y, 3 z: the pull moves along that model axis (the inventory's gap 3)
         struct check_result { bool m_bPass = false; std::string m_Note; std::vector<std::pair<bool, std::string>> m_Poses; };     // (per pose: reached, its note; poses after a miss are not run)
         std::vector<check_result>                               m_CheckRes; bool m_bChecksStale = true; std::string m_CheckJointState;     // (the saved test poses' last run, and the joint state it ran on)      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
@@ -1374,6 +1374,7 @@ namespace xskeleton_editor
                 if (!Asym.empty() && m_bJAsymPopup) Said = ResolveAsym(xstrtool::findI(Asym, "over") == 0 ? 0 : xstrtool::findI(Asym, "this") == 0 ? 1 : 2);
                 std::string Hs;
                 for (const auto& H : m_JHandles) Hs += std::format("{}{} {:.0f} {:.0f}", Hs.empty() ? "" : ", ", JHTag(H.m_Kind), H.m_Screen.x, H.m_Screen.y);
+                for (const auto& [pb, H] : m_PinHeads) Hs += std::format("{}pin {} {:.0f} {:.0f}", Hs.empty() ? "" : ", ", m_JNames[std::size_t(pb)], H.x, H.y);      // (a pin's head: click it to remove the pin)
                 static constexpr const char* FiltN[] = { "selected", "chain", "attention", "all" };
                 return std::format("JointsView: {}; selected {}; handle {}; test pose {}; last pull: {}; handles: {}; filter {}; attention {}; include {}; frame pending {}; check {}; asym popup {}{}{}"
                     , m_bJointsMode ? "on" : "off", b >= 0 && b < int(m_JNames.size()) ? m_JNames[b] : "(none)"
@@ -1962,7 +1963,7 @@ namespace xskeleton_editor
             if (bGizmo) ImGui::Dummy(Avail);
             else        ImGui::InvisibleButton("##SkeletonViewport", Avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
             const bool bHovered = ImGui::IsItemHovered() && !bGizmo;
-            if (!xeditor::transform_gizmo::Dragging() && !m_bPulling && !m_bTwisting && !m_bSwiveling && !(m_bJointsMode && (m_bPullHover || m_bTwistHover || m_bSwivelHover || m_JHandleHover >= 0 || m_JDrag >= 0)))
+            if (!xeditor::transform_gizmo::Dragging() && !m_bPulling && !m_bTwisting && !m_bSwiveling && !(m_bJointsMode && (m_bPullHover || m_bTwistHover || m_bSwivelHover || m_PinHover >= 0 || m_JHandleHover >= 0 || m_JDrag >= 0)))
             {
                 xeditor::PreviewGestures();
                 m_Scene.HandleInput();
@@ -2024,6 +2025,7 @@ namespace xskeleton_editor
                 else if (m_bJointsMode && m_bPullHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartPull();     // the handle wins over a pick
                 else if (m_bJointsMode && m_bTwistHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartTwist(Mouse);     // its twist ring
                 else if (m_bJointsMode && m_bSwivelHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartSwivel();       // the elbow/knee
+                else if (m_bJointsMode && m_PinHover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) m_JointMsg = UnpinBone(m_PinHover);     // a pin's head: remove it
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
                     iHit = m_PickCycle.Click(m_PickHits, Mouse);
@@ -2294,7 +2296,7 @@ namespace xskeleton_editor
             C.m_Name = Name;
             const auto Err = CommitJointEdit("New test " + Name, [&](desc& D) { std::erase_if(D.m_PoseChecks, [&](const auto& X) { return X.m_Name == Name; }); D.m_PoseChecks.push_back(C); return std::string{}; });
             m_bChecksStale = true;
-            return Err.empty() ? "saved test " + Name : "New test: " + Err;
+            return Err.empty() ? "saved test " + Name + "; " + PinBone(m_PullEff, 1) : "New test: " + Err;      // (the pose just added is pinned at once - its position - so the next pull holds it; Tomas 2026-11-30)
         }
         // a test's poses: Op 0 add (the held pull becomes its next pose), 1 save over pose k, 2 delete pose k (k from 1)
         std::string EditPose(const std::string& Name, int k, int Op) noexcept
@@ -2312,7 +2314,8 @@ namespace xskeleton_editor
                 return std::string{};
             });
             m_bChecksStale = true;
-            return Err.empty() ? std::format("{}: pose {}", Name, Op == 0 ? "added" : Op == 1 ? "saved" : "deleted") : "Pose: " + Err;
+            if (Err.empty() && Op == 0) return std::format("{}: pose added; {}", Name, PinBone(m_PullEff, 1));      // (added: pinned at once, its position; the user unpins it the usual way - Tomas 2026-11-30)
+            return Err.empty() ? std::format("{}: pose {}", Name, Op == 1 ? "saved" : "deleted") : "Pose: " + Err;
         }
         std::string DeleteCheck(const std::string& Name) noexcept
         {
@@ -3231,7 +3234,24 @@ namespace xskeleton_editor
                 }
             }
 
-            m_bPullHover = m_bTwistHover = m_bSwivelHover = false; m_JHandleHover = -1; m_JHandles.clear();
+            m_bPullHover = m_bTwistHover = m_bSwivelHover = false; m_JHandleHover = -1; m_JHandles.clear(); m_PinHover = -1; m_PinHeads.clear();
+            // the pins (red): a head and a needle at each pinned bone, its name and what it holds - drawn whatever is selected; the head is a
+            // button: click it and the pin goes (Tomas 2026-11-30)
+            for (const auto& Pn : m_Pins)
+            {
+                ImVec2 Ps; if (Pn.m_Bone < 0 || Pn.m_Bone >= int(m_Scaled.size()) || !ProjectView(m_Scaled[Pn.m_Bone].m_Position, Min, Size, Ps)) continue;
+                const ImVec2 Hd(Ps.x + 9, Ps.y - 17);
+                m_PinHeads.push_back({ Pn.m_Bone, Hd });
+                const float dx = Mouse.x - Hd.x, dy = Mouse.y - Hd.y;
+                const bool bHot = m_PinHover < 0 && !m_bPulling && !m_bTwisting && !m_bSwiveling && m_JDrag < 0 && dx * dx + dy * dy < 81.0f;
+                if (bHot) m_PinHover = Pn.m_Bone;
+                const ImU32 Rd = IM_COL32(255, 70, 70, 255);
+                pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(20, 20, 20, 255), 4.0f); pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(230, 230, 230, 255), 2.0f);
+                pDraw->AddCircleFilled(Hd, bHot ? 8.0f : 6.0f, Rd); pDraw->AddCircle(Hd, bHot ? 8.0f : 6.0f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
+                if (bHot) { pDraw->AddLine(ImVec2(Hd.x - 4, Hd.y - 4), ImVec2(Hd.x + 4, Hd.y + 4), IM_COL32(255, 255, 255, 255), 2.0f); pDraw->AddLine(ImVec2(Hd.x - 4, Hd.y + 4), ImVec2(Hd.x + 4, Hd.y - 4), IM_COL32(255, 255, 255, 255), 2.0f); }
+                if (m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
+                if (bHot) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), std::format("{} pinned - click: remove the pin", m_JNames[std::size_t(Pn.m_Bone)]));
+            }
             if (b < 0) { m_PullEff = -1; return; }
             const auto  Local = LocalOf(b);
             const bool  bReviewed = Reviewed(b);
@@ -3471,16 +3491,6 @@ namespace xskeleton_editor
                 }
             }
 
-            // the pins (red): a head and a needle at each pinned bone, its name and what it holds
-            for (const auto& Pn : m_Pins)
-            {
-                ImVec2 Ps; if (Pn.m_Bone < 0 || Pn.m_Bone >= int(m_Scaled.size()) || !ProjectView(m_Scaled[Pn.m_Bone].m_Position, Min, Size, Ps)) continue;
-                const ImU32 Rd = IM_COL32(255, 70, 70, 255);
-                pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(20, 20, 20, 255), 4.0f); pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(230, 230, 230, 255), 2.0f);
-                pDraw->AddCircleFilled(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, Rd); pDraw->AddCircle(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
-                if (m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
-            }
-
             // the elbow/knee handle (lime): the pulled bone's joint - drag it and the limb swings about its line, the hand held; double-click: no swivel
             {
                 const int e = m_bPullHeld ? m_PullBone : b;
@@ -3665,7 +3675,7 @@ namespace xskeleton_editor
             T.m_DragAlong = static_cast<cp_drag>(m_PullAxis); T.m_PinMode = static_cast<cp_pin>(m_PinMode);      // (was inside the comment above: a second view of the test would have fought over them)
             T.m_Result = !m_bTestPose ? std::string("(no test pose: drag the orange handle)") : m_PullNote.empty() ? std::string("test pose, not saved") : m_PullNote + (m_bPullHeld ? "  (held: change a limit and it solves again)" : "");
             T.m_Pins.resize(m_Pins.size());
-            for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = T.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
+            for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = T.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = true; R.m_BLabel = "Remove pin"; }
             T.m_AtStop.resize(m_bTestPose ? m_AtLimit.size() : 0);
             for (std::size_t i = 0; i < T.m_AtStop.size(); ++i) { auto& R = T.m_AtStop[i]; R.m_Label = m_JNames[std::size_t(m_AtLimit[i].first)]; R.m_Detail = m_AtLimit[i].second; R.m_Bone = m_AtLimit[i].first; R.m_bHasB = false; }
         }
@@ -3681,6 +3691,7 @@ namespace xskeleton_editor
             if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
             if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
             for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
+            for (auto& R : T.m_Pins) if (std::exchange(R.m_bB, false) && R.m_Bone >= 0) { m_JointMsg = UnpinBone(R.m_Bone); break; }
         }
         // The saved tests (goals): the skeleton's data, so on the right - the IK tab and the Joint Limits panel show this one list (Tomas 2026-11-30)
         void SyncSaved(cp_poses& P) noexcept
