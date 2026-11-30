@@ -433,23 +433,25 @@ namespace xskeleton_editor
     // SetLimbs (R187/R188/R191): the IK limbs as one undo step - the IK tab and the console. Each limb line: Name|Start|End|Plant, Reach or None
     struct set_limbs_cmd : edit_cmd
     {
-        xcmdline::parser::handle m_hSetup, m_hBody, m_hLimbs;
+        xcmdline::parser::handle m_hSetup, m_hBody, m_hLimbs, m_hFrom;
         set_limbs_cmd(xundo::system& System, xeditor::descriptor_document& Doc, const xskeleton_desc::details& Details) noexcept
-            : edit_cmd(System, Doc, Details, "SetLimbs", "Sets the IK limbs (undoable). Usage: SetLimbs -Setup Auto|Custom [-Body \"hips bone\"] [-Limbs \"Name|Start|End|Plant, one limb per line\"]")
+            : edit_cmd(System, Doc, Details, "SetLimbs", "Sets the IK limbs (undoable). Usage: SetLimbs -Setup Auto|Custom [-Body \"hips bone\"] [-Limbs \"Name|Start|End|Plant, one limb per line\"] [-From \"preset name\"]")
         { RegisterArguments(); }
         void RegisterArguments() noexcept override
         {
             m_hSetup = m_Parser.addOption("Setup", "Auto (guessed) or Custom (the list)", true, 1);
             m_hBody  = m_Parser.addOption("Body", "the bone that moves when the feet stay planted", false, 1);
             m_hLimbs = m_Parser.addOption("Limbs", "one limb per line: Name|Start|End|Plant, Reach or None", false, 1);
+            m_hFrom  = m_Parser.addOption("From", "where the rows came from (a preset name); empty: typed by you", false, 1);
         }
         std::string Redo() noexcept override
         {
             if (!m_Doc.isLoaded()) return "SetLimbs: nothing loaded";
-            std::string Setup, Body, Text;
+            std::string Setup, Body, Text, From;
             if (!xeditor::cmd_util::GetArg(m_Parser, m_hSetup, Setup)) return "SetLimbs: bad arguments";
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hBody, Body);
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hLimbs, Text);
+            (void)xeditor::cmd_util::GetArg(m_Parser, m_hFrom, From);
             xskeleton_desc::limb_setup S;
             if (xstrtool::findI(Setup, "auto") == 0) S = xskeleton_desc::limb_setup::AUTO; else if (xstrtool::findI(Setup, "custom") == 0) S = xskeleton_desc::limb_setup::CUSTOM; else return "SetLimbs: -Setup is Auto or Custom";
             std::vector<xskeleton_desc::limb> L;
@@ -465,7 +467,7 @@ namespace xskeleton_editor
                 if (!bUse) return std::format("SetLimbs: '{}' is not Plant, Reach or None", F[3]);
                 L.push_back(std::move(E));
             }
-            Desc().m_LimbSetup = S; Desc().m_BodyBone = Body; Desc().m_Limbs = std::move(L);
+            Desc().m_LimbSetup = S; Desc().m_BodyBone = Body; Desc().m_Limbs = std::move(L); Desc().m_LimbsFrom = From;
             return {};
         }
     };
@@ -3505,9 +3507,9 @@ namespace xskeleton_editor
             }
             return T;
         }
-        std::string SetLimbs(xskeleton_desc::limb_setup S, const std::string& Body, const std::vector<xskeleton_desc::limb>& L) noexcept
+        std::string SetLimbs(xskeleton_desc::limb_setup S, const std::string& Body, const std::vector<xskeleton_desc::limb>& L, const std::string& From) noexcept
         {
-            return m_Undo.Execute(std::format("SetLimbs -Setup {} -Body {} -Limbs {}", S == xskeleton_desc::limb_setup::CUSTOM ? "Custom" : "Auto", xeditor::Quote(Body), xeditor::Quote(LimbsText(L))));
+            return m_Undo.Execute(std::format("SetLimbs -Setup {} -Body {} -Limbs {} -From {}", S == xskeleton_desc::limb_setup::CUSTOM ? "Custom" : "Auto", xeditor::Quote(Body), xeditor::Quote(LimbsText(L)), xeditor::Quote(From)));
         }
         // Try your best (the IK tab's button and LimbsTryYourBest): a humanoid by its names gets xLION IK for Humans (R192), any other body the guess
         std::string TryYourBestLimbs() noexcept
@@ -3524,7 +3526,7 @@ namespace xskeleton_editor
                 std::vector<xskeleton_desc::limb> L;
                 for (const auto& H : xanimation::humans_ik_v1_v) if (M.has(H.m_Start) && M.has(H.m_End))
                     L.push_back({ .m_Name = H.m_pName, .m_Start = Nm[std::size_t(M.bone(H.m_Start))], .m_End = Nm[std::size_t(M.bone(H.m_End))], .m_Use = H.m_bPlant ? xskeleton_desc::limb_use::PLANT : xskeleton_desc::limb_use::REACH });
-                if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, Nm[std::size_t(M.bone(xanimation::humanoid_role::HIPS))], L); !Err.empty()) return Err;
+                if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, Nm[std::size_t(M.bone(xanimation::humanoid_role::HIPS))], L, std::format("{} ({} names)", xanimation::humans_ik_v1_name_v, Ready.m_Family.m_Family)); !Err.empty()) return Err;
                 return std::format("xLION IK for Humans ({}): {} limbs", Ready.m_Family.m_Family, L.size());
             }
             // any other body: the guess (Auto) written down as a Custom list - the body bone and each leg found, thigh to foot, as Plant
@@ -3532,7 +3534,7 @@ namespace xskeleton_editor
             const auto R = xskeleton_joints::ResolveBodyRig(Guess, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
             std::vector<xskeleton_desc::limb> L;
             for (const auto& G : R.m_Legs) L.push_back({ .m_Name = std::format("Leg {}", L.size() + 1), .m_Start = Nm[std::size_t(G.m_Thigh)], .m_End = Nm[std::size_t(G.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
-            if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string(), L); !Err.empty()) return Err;
+            if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string(), L, "Try your best (guessed: check it)"); !Err.empty()) return Err;
             return std::format("guessed (not a humanoid by its names): {} legs", L.size());
         }
 
@@ -3541,6 +3543,9 @@ namespace xskeleton_editor
             auto* pD = Desc();
             if (!pD) return;
             m_IK.m_Setup = pD->m_LimbSetup; m_IK.m_Body = pD->m_BodyBone; m_IK.m_Limbs = pD->m_Limbs;
+            m_IK.m_Origin = pD->m_LimbSetup == xskeleton_desc::limb_setup::AUTO ? std::string("guessed at every compile (Auto)") : pD->m_LimbsFrom.empty() ? std::string("your list") : pD->m_LimbsFrom;
+            { int nReach = 0; for (const auto& L : pD->m_Limbs) nReach += L.m_Use == xskeleton_desc::limb_use::REACH;
+              m_IK.m_Reach = nReach ? std::format("{} configured - editor posing and runtime goals not connected yet", nReach) : std::string("none"); }
             std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
             const bool bRig = JointRig(Nm, Pa, Rp);
             std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
@@ -3558,7 +3563,8 @@ namespace xskeleton_editor
             if (m_IK.m_Setup != pD->m_LimbSetup || m_IK.m_Body != pD->m_BodyBone || m_IK.m_Limbs.size() != pD->m_Limbs.size() || LimbsText(m_IK.m_Limbs) != LimbsText(pD->m_Limbs))
             {
                 const auto S = m_IK.m_Setup; const auto Body = m_IK.m_Body; const auto L = m_IK.m_Limbs;
-                (void)SetLimbs(S, Body, L);
+                const auto& F = pD->m_LimbsFrom;
+                (void)SetLimbs(S, Body, L, F.empty() || F.starts_with("modified from ") ? F : "modified from " + F);
             }
         }
 
