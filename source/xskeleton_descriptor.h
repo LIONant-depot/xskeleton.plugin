@@ -560,9 +560,9 @@ namespace xskeleton_desc
         , obj_member<"CompactTree",     &descriptor::m_bCompactTree, member_flags<flags::DONT_SHOW> >
         , obj_member<"JointLimits",     &descriptor::m_JointLimits,  member_enum_span<joint_limits_mode_v>, member_help<"Off: every joint is free (as before). On: each joint has a limit - its override, else the profile's (through the bone names), else unspecified (free). Read by posing, runtime IK, validation, the nervous system and physics.">>
         , obj_member<"Template",        &descriptor::m_Template, member_enum_span<skeleton_template_v>, member_help<"The skeleton family template: Auto (detect it), None, or a family. It suggests a setup and says what the skeleton is ready for; it changes nothing by itself">>
-        , obj_member<"LimbSetup",       &descriptor::m_LimbSetup, member_enum_span<limb_setup_v>, member_help<"Auto: the IK limbs are guessed (bone names, else shape). Custom: the Limbs list below is used as it is - nothing guessed; an empty list means no limb IK">>
-        , obj_member<"BodyBone",        &descriptor::m_BodyBone, member_help<"Custom: the bone that moves when the feet stay planted (usually the hips)">>
-        , obj_member<"Limbs",           &descriptor::m_Limbs, member_help<"Custom: the IK limbs. Foot IK uses each Plant limb of three bones (thigh -> calf -> foot)">>
+        , obj_member<"LimbSetup",       &descriptor::m_LimbSetup, member_enum_span<limb_setup_v>, member_flags<flags::DONT_SHOW>, member_help<"Auto: the IK limbs are guessed (bone names, else shape). Custom: the Limbs list below is used as it is - nothing guessed; an empty list means no limb IK">>
+        , obj_member<"BodyBone",        &descriptor::m_BodyBone, member_flags<flags::DONT_SHOW>, member_help<"Custom: the bone that moves when the feet stay planted (usually the hips)">>
+        , obj_member<"Limbs",           &descriptor::m_Limbs, member_flags<flags::DONT_SHOW>, member_help<"Custom: the IK limbs. Foot IK uses each Plant limb of three bones (thigh -> calf -> foot)">>
         , obj_member<"JointProfile",    &descriptor::m_JointProfile, member_enum_span<joint_profile_v>, member_help<"The preset the joints without an override take, pinned by version.">>
         , obj_member<"JointOverrides",  &descriptor::m_JointOverrides >
         , obj_member<"PoseChecks",      &descriptor::m_PoseChecks, member_help<"Saved test poses (editor only): requests the joint limits must keep allowing; the Constraints panel re-runs them after every limit edit.">>

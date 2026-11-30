@@ -30,6 +30,7 @@
 #include <charconv>
 #include "plugins/xgeom_skin.plugin/source/Editor/xgeom_skin_editor_under.h"
 #include "xskeleton_constraints_props.h"     // the Constraints panel as properties     // the skin under the bones (Test: a bad limit shows as a broken mesh, R174)
+#include "xskeleton_ik_props.h"     // the IK tab (R191)
 #include <functional>
 #include <unordered_map>
 
@@ -429,6 +430,46 @@ namespace xskeleton_editor
         }
     };
 
+    // SetLimbs (R187/R188/R191): the IK limbs as one undo step - the IK tab and the console. Each limb line: Name|Start|End|Plant, Reach or None
+    struct set_limbs_cmd : edit_cmd
+    {
+        xcmdline::parser::handle m_hSetup, m_hBody, m_hLimbs;
+        set_limbs_cmd(xundo::system& System, xeditor::descriptor_document& Doc, const xskeleton_desc::details& Details) noexcept
+            : edit_cmd(System, Doc, Details, "SetLimbs", "Sets the IK limbs (undoable). Usage: SetLimbs -Setup Auto|Custom [-Body \"hips bone\"] [-Limbs \"Name|Start|End|Plant, one limb per line\"]")
+        { RegisterArguments(); }
+        void RegisterArguments() noexcept override
+        {
+            m_hSetup = m_Parser.addOption("Setup", "Auto (guessed) or Custom (the list)", true, 1);
+            m_hBody  = m_Parser.addOption("Body", "the bone that moves when the feet stay planted", false, 1);
+            m_hLimbs = m_Parser.addOption("Limbs", "one limb per line: Name|Start|End|Plant, Reach or None", false, 1);
+        }
+        std::string Redo() noexcept override
+        {
+            if (!m_Doc.isLoaded()) return "SetLimbs: nothing loaded";
+            std::string Setup, Body, Text;
+            if (!xeditor::cmd_util::GetArg(m_Parser, m_hSetup, Setup)) return "SetLimbs: bad arguments";
+            (void)xeditor::cmd_util::GetArg(m_Parser, m_hBody, Body);
+            (void)xeditor::cmd_util::GetArg(m_Parser, m_hLimbs, Text);
+            xskeleton_desc::limb_setup S;
+            if (xstrtool::findI(Setup, "auto") == 0) S = xskeleton_desc::limb_setup::AUTO; else if (xstrtool::findI(Setup, "custom") == 0) S = xskeleton_desc::limb_setup::CUSTOM; else return "SetLimbs: -Setup is Auto or Custom";
+            std::vector<xskeleton_desc::limb> L;
+            for (const auto& Line : SplitLines(Text))
+            {
+                std::vector<std::string> F; std::size_t a = 0;
+                for (std::size_t b; (b = Line.find('|', a)) != std::string::npos; a = b + 1) F.push_back(Line.substr(a, b - a));
+                F.push_back(Line.substr(a));
+                if (F.size() != 4) return std::format("SetLimbs: '{}' is not Name|Start|End|Use", Line);
+                xskeleton_desc::limb E{ .m_Name = F[0], .m_Start = F[1], .m_End = F[2] };
+                bool bUse = false;
+                for (const auto& I : xskeleton_desc::limb_use_v) if (xstrtool::findI(I.m_pName, F[3]) == 0 && std::string_view(I.m_pName).size() == F[3].size()) { E.m_Use = static_cast<xskeleton_desc::limb_use>(I.m_Value); bUse = true; }
+                if (!bUse) return std::format("SetLimbs: '{}' is not Plant, Reach or None", F[3]);
+                L.push_back(std::move(E));
+            }
+            Desc().m_LimbSetup = S; Desc().m_BodyBone = Body; Desc().m_Limbs = std::move(L);
+            return {};
+        }
+    };
+
     // SetMaskWeight: the weight of bones in a mask layer, optionally down their whole subtrees
     struct set_mask_weight_cmd : edit_cmd
     {
@@ -483,7 +524,7 @@ namespace xskeleton_editor
 
         struct query_cmd : xundo::query_command_base
         {
-            enum class kind { list_bones, select_bones, clear_selection, list_layers };
+            enum class kind { list_bones, select_bones, clear_selection, list_layers, try_limbs };
             session& m_Session; kind m_Kind; const char* m_pHelp;
             query_cmd(xundo::system& System, session& Session, kind Kind, const char* pName, const char* pHelp) noexcept
                 : query_command_base(System, pName, nullptr), m_Session(Session), m_Kind(Kind), m_pHelp(pHelp) { RegisterArguments(); }
@@ -601,12 +642,15 @@ namespace xskeleton_editor
         xskeleton_desc::details                                 m_Details;              // the imported hierarchy, from the compiler's log
         set_bone_cmd                                            m_SetBone;
         set_template_cmd                                        m_SetTemplate;
+        set_limbs_cmd                                           m_SetLimbs;
+        xeditor::inspector_panel                                m_IKInspector{ "IK" };
+        ik_props                                                m_IK;
         mask_layer_cmd                                          m_AddMaskLayer, m_RemoveMaskLayer, m_RenameMaskLayer;
         match_lod_cmd                                           m_MatchLOD;
         set_mask_weight_cmd                                     m_SetMaskWeight;
         xeditor::set_preview_cmd<view_settings>                 m_SetPreview;
         xeditor::list_preview_cmd<view_settings>                m_ListPreview;
-        query_cmd                                               m_ListBones, m_SelectBones, m_ClearSelection, m_ListLayers;
+        query_cmd                                               m_ListBones, m_SelectBones, m_ClearSelection, m_ListLayers, m_TryLimbs;
 
         runtime                                                 m_Scene;
         xeditor::camera_toolbar                                 m_CameraToolbar;
@@ -765,13 +809,14 @@ namespace xskeleton_editor
 
         session(xresource::full_guid Guid, xresource_editor::library::guid LibraryGuid, xgpu::device* pDevice) noexcept
             : descriptor_editor("Skeleton", Guid, LibraryGuid, pDevice)
-            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_AddMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::ADD), m_RemoveMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::REMOVE), m_RenameMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::RENAME), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
+            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_SetLimbs(m_Undo, m_Document, m_Details), m_AddMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::ADD), m_RemoveMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::REMOVE), m_RenameMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::RENAME), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
             , m_SetPreview(m_Undo, m_Settings), m_ListPreview(m_Undo, m_Settings)
             , m_CameraCmds(m_Undo, m_Scene.Camera())
             , m_ListBones      (m_Undo, *this, query_cmd::kind::list_bones,      "ListBones",      "Every compiled bone: index, name, raw name, parent, flags, LOD and its override. Usage: ListBones")
             , m_SelectBones    (m_Undo, *this, query_cmd::kind::select_bones,    "SelectBones",    "Selects bones in the view. Usage: SelectBones -Bones \"one raw name per line\" [-Add true]")
             , m_ClearSelection (m_Undo, *this, query_cmd::kind::clear_selection, "ClearSelection", "Selects no bone. Usage: ClearSelection")
             , m_ListLayers     (m_Undo, *this, query_cmd::kind::list_layers,     "ListLayers",     "The mask layers and how many bones each weights. Usage: ListLayers")
+            , m_TryLimbs       (m_Undo, *this, query_cmd::kind::try_limbs,       "LimbsTryYourBest", "The IK tab's Try your best (R191): a humanoid by its names gets xLION IK for Humans, any other body the guessed legs; written as Custom limbs (one undo step). Usage: LimbsTryYourBest")
             , m_JointsInfo     (m_Undo, *this, joint_cmd::kind::info,   "JointsInfo",  "Each bone's joint limit as it resolves now (override, preset or unspecified), in degrees, and whether limits are on. Usage: JointsInfo [-Bone name]")
             , m_JointSet       (m_Undo, *this, joint_cmd::kind::set,    "JointSet",    "Sets a bone's joint limit (an override; starts from what it resolves to now). One undo step; a reviewed joint becomes 'needs review'. Usage: JointSet -Bone name [-Geometry Ball] [-Hinge \"min max\"] [-Swing \"cy cz ry rz\"] [-Twist \"centre half\"] [-Axes \"y z twist\"] [-Frame \"x y z w\"|Suggested] [-Source Custom] [-Mirror 1] [-Force 1]")
             , m_JointReset     (m_Undo, *this, joint_cmd::kind::reset,  "JointReset",  "Removes a bone's override: it resolves from the profile again. Usage: JointReset -Bone name [-Mirror 1]")
@@ -785,6 +830,7 @@ namespace xskeleton_editor
         {
             m_SettingsInspector.BindObject(*xproperty::getObjectByType<view_settings>(), &m_Settings);
             m_ConstraintsInspector.BindObject(*xproperty::getObjectByType<constraints_props>(), &m_CProps);
+            m_IKInspector.BindObject(*xproperty::getObjectByType<ik_props>(), &m_IK);
             m_SetupInspector.BindObject(*xproperty::getObjectByType<template_panel>(), &m_TemplateUI);
             m_SetupInspector.m_Inspector.m_OnChangeEvent.m_Delegates.clear();
             m_SetupInspector.m_Inspector.m_OnChangeEvent.Register<&session::OnTemplateChange>(*this);
@@ -796,6 +842,7 @@ namespace xskeleton_editor
             AddPanel("Bone Hierarchy",     dock::right,  [this] { RenderHierarchy(); });
             AddPanel("Description",        dock::right,  [this] { m_DescriptorInspector.Show(); });
             AddPanel("Constraints",        dock::right,  [this] { RenderConstraintsPanel(); });
+            AddPanel("IK",                 dock::right,  [this] { RenderIKPanel(); });
 
             m_bReady = pDevice && m_Scene.Init(*pDevice);
             Reload();
@@ -1448,6 +1495,7 @@ namespace xskeleton_editor
             auto* pSkeleton = Skeleton();
             switch (Cmd.m_Kind)
             {
+            case query_cmd::kind::try_limbs: return TryYourBestLimbs();
             case query_cmd::kind::list_bones:
             {
                 if (!pSkeleton) return "ListBones: no compiled skeleton (compile it first)";
@@ -3446,6 +3494,74 @@ namespace xskeleton_editor
         // The Constraints panel through the shared inspector (properties, the editor's theme): Sync fills m_CProps, the inspector draws it,
         // Apply turns what changed and the buttons pressed into the same commands as before..
         //----------------------------------------------------------------------------------------
+        // The IK tab (R191): the descriptor's limbs shown as properties; an edit or Try your best becomes one SetLimbs command
+        static std::string LimbsText(const std::vector<xskeleton_desc::limb>& L) noexcept
+        {
+            std::string T;
+            for (const auto& E : L)
+            {
+                const char* pUse = "Plant"; for (const auto& I : xskeleton_desc::limb_use_v) if (I.m_Value == std::uint32_t(E.m_Use)) pUse = I.m_pName;
+                T += std::format("{}{}|{}|{}|{}", T.empty() ? "" : "\n", E.m_Name, E.m_Start, E.m_End, pUse);
+            }
+            return T;
+        }
+        std::string SetLimbs(xskeleton_desc::limb_setup S, const std::string& Body, const std::vector<xskeleton_desc::limb>& L) noexcept
+        {
+            return m_Undo.Execute(std::format("SetLimbs -Setup {} -Body {} -Limbs {}", S == xskeleton_desc::limb_setup::CUSTOM ? "Custom" : "Auto", xeditor::Quote(Body), xeditor::Quote(LimbsText(L))));
+        }
+        // Try your best (the IK tab's button and LimbsTryYourBest): a humanoid by its names gets xLION IK for Humans (R192), any other body the guess
+        std::string TryYourBestLimbs() noexcept
+        {
+            auto* pD = Desc();
+            std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
+            if (!pD || !JointRig(Nm, Pa, Rp)) return "LimbsTryYourBest: compile the skeleton first";
+            std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
+            // a humanoid by its names (its template, or Auto's family - R186: never a guess past a name mismatch): xLION IK for Humans (R192)
+            std::string Chosen; for (const auto& I : xskeleton_desc::skeleton_template_v) if (I.m_Value == std::uint32_t(pD->m_Template) && pD->m_Template != xskeleton_desc::skeleton_template::AUTO && pD->m_Template != xskeleton_desc::skeleton_template::NONE) Chosen = I.m_pName;
+            if (const auto Ready = xanimation::ReadinessOf(xanimation::skeleton_view{ Pa }, Vw, Rp, Chosen); Ready.m_bBody && Ready.m_Family.m_Family != "Generic" && pD->m_Template != xskeleton_desc::skeleton_template::NONE)
+            {
+                const auto M = xanimation::MapHumanoid(xanimation::skeleton_view{ Pa }, Vw, Rp);
+                std::vector<xskeleton_desc::limb> L;
+                for (const auto& H : xanimation::humans_ik_v1_v) if (M.has(H.m_Start) && M.has(H.m_End))
+                    L.push_back({ .m_Name = H.m_pName, .m_Start = Nm[std::size_t(M.bone(H.m_Start))], .m_End = Nm[std::size_t(M.bone(H.m_End))], .m_Use = H.m_bPlant ? xskeleton_desc::limb_use::PLANT : xskeleton_desc::limb_use::REACH });
+                if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, Nm[std::size_t(M.bone(xanimation::humanoid_role::HIPS))], L); !Err.empty()) return Err;
+                return std::format("xLION IK for Humans ({}): {} limbs", Ready.m_Family.m_Family, L.size());
+            }
+            // any other body: the guess (Auto) written down as a Custom list - the body bone and each leg found, thigh to foot, as Plant
+            xskeleton_desc::descriptor Guess; Guess.m_LimbSetup = xskeleton_desc::limb_setup::AUTO;
+            const auto R = xskeleton_joints::ResolveBodyRig(Guess, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
+            std::vector<xskeleton_desc::limb> L;
+            for (const auto& G : R.m_Legs) L.push_back({ .m_Name = std::format("Leg {}", L.size() + 1), .m_Start = Nm[std::size_t(G.m_Thigh)], .m_End = Nm[std::size_t(G.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
+            if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string(), L); !Err.empty()) return Err;
+            return std::format("guessed (not a humanoid by its names): {} legs", L.size());
+        }
+
+        void RenderIKPanel() noexcept
+        {
+            auto* pD = Desc();
+            if (!pD) return;
+            m_IK.m_Setup = pD->m_LimbSetup; m_IK.m_Body = pD->m_BodyBone; m_IK.m_Limbs = pD->m_Limbs;
+            std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
+            const bool bRig = JointRig(Nm, Pa, Rp);
+            std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
+            if (bRig)
+            {
+                const auto B = xskeleton_joints::ResolveBodyRig(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp);
+                m_IK.m_Legs = B.m_Rig.valid() ? std::format("hips {}, {} legs", Nm[std::size_t(B.m_Rig.m_Hips)], B.m_Rig.m_Legs.size()) : std::string("no legs (no foot IK)");
+                for (const auto& L : B.m_Rig.m_Legs) m_IK.m_Legs += std::format(": {} > {} > {}", Nm[std::size_t(L.m_Thigh)], Nm[std::size_t(L.m_Calf)], Nm[std::size_t(L.m_Foot)]);
+                m_IK.m_Problems.clear(); for (const auto& W : B.m_Why) m_IK.m_Problems += (m_IK.m_Problems.empty() ? "" : "; ") + W;
+                if (m_IK.m_Problems.empty()) m_IK.m_Problems = "none";
+            }
+            else { m_IK.m_Legs = "(compile the skeleton first)"; m_IK.m_Problems.clear(); }
+            m_IKInspector.Show();
+            if (std::exchange(m_IK.m_bTry, false)) { (void)TryYourBestLimbs(); return; }
+            if (m_IK.m_Setup != pD->m_LimbSetup || m_IK.m_Body != pD->m_BodyBone || m_IK.m_Limbs.size() != pD->m_Limbs.size() || LimbsText(m_IK.m_Limbs) != LimbsText(pD->m_Limbs))
+            {
+                const auto S = m_IK.m_Setup; const auto Body = m_IK.m_Body; const auto L = m_IK.m_Limbs;
+                (void)SetLimbs(S, Body, L);
+            }
+        }
+
         void RenderConstraintsPanel() noexcept
         {
             SyncConstraints();
