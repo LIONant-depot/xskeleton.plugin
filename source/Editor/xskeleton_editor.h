@@ -2302,7 +2302,7 @@ namespace xskeleton_editor
             return bPose ? "saved test " + Name + "; " + PinBone(m_PullEff, 1) : "saved test " + Name + " (empty: pull a bone, then Add pose)";      // (the pose just added is pinned at once - its position - so the next pull holds it; Tomas 2026-11-30)
         }
         // a test's poses: Op 0 add (the held pull becomes its next pose), 1 save over pose k, 2 delete pose k (k from 1)
-        std::string EditPose(const std::string& Name, int k, int Op) noexcept
+        std::string EditPose(std::string Name, int k, int Op) noexcept
         {
             xskeleton_desc::pose_check_step P;
             if (Op != 2 && !CapturePose(P)) return "Save pose: pull a bone first (the held pull is what is saved)";
@@ -2320,7 +2320,7 @@ namespace xskeleton_editor
             if (Err.empty() && Op == 0) return std::format("{}: pose added; {}", Name, PinBone(m_PullEff, 1));      // (added: pinned at once, its position; the user unpins it the usual way - Tomas 2026-11-30)
             return Err.empty() ? std::format("{}: pose {}", Name, Op == 1 ? "saved" : "deleted") : "Pose: " + Err;
         }
-        std::string DeleteCheck(const std::string& Name) noexcept
+        std::string DeleteCheck(std::string Name) noexcept      // (a copy: the caller may pass the name of the test it erases - a dangling reference crashed the trashcan, Tomas 2026-11-30)
         {
             const auto Err = CommitJointEdit("Delete test pose " + Name, [&](desc& D) { return std::erase_if(D.m_PoseChecks, [&](const auto& X) { return X.m_Name == Name; }) ? std::string{} : std::string("no test pose named ") + Name; });
             m_bChecksStale = true;
