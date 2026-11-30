@@ -3742,12 +3742,14 @@ namespace xskeleton_editor
                 if (T.m_Index < 0 || T.m_Index >= int(pDesc->m_PoseChecks.size())) continue;
                 const std::string Name = pDesc->m_PoseChecks[std::size_t(T.m_Index)].m_Name;
                 if (std::exchange(T.m_bShow, false)) { ApplyCheck(pDesc->m_PoseChecks[std::size_t(T.m_Index)]); m_NextCheck = T.m_Index + 1; m_JointMsg = "showing test " + Name; }
-                if (std::exchange(T.m_bAdd, false)) { m_JointMsg = EditPose(Name, 0, 0); return; }
-                for (auto& R : T.m_Poses)
-                {
-                    if (std::exchange(R.m_bSave, false)) { m_JointMsg = EditPose(Name, R.m_Index + 1, 1); return; }
-                    if (std::exchange(R.m_bDelete, false)) { m_JointMsg = EditPose(Name, R.m_Index + 1, 2); return; }
+                {   // the Poses array edited in the inspector: a row without an index is new (+), an index missing from the rows was deleted
+                    const int n = int(pDesc->m_PoseChecks[std::size_t(T.m_Index)].Poses().size());
+                    std::vector<bool> Kept(std::size_t(n), false); bool bNew = false;
+                    for (const auto& R : T.m_Poses) { if (R.m_Index >= 0 && R.m_Index < n) Kept[std::size_t(R.m_Index)] = true; else bNew = true; }
+                    for (int k = 0; k < n; ++k) if (!Kept[std::size_t(k)]) { m_JointMsg = EditPose(Name, k + 1, 2); return; }
+                    if (bNew) { m_JointMsg = EditPose(Name, 0, 0); return; }
                 }
+                for (auto& R : T.m_Poses) if (std::exchange(R.m_bSave, false)) { m_JointMsg = EditPose(Name, R.m_Index + 1, 1); return; }
             }
         }
         // Run all: every saved test now -> "n of m pass"; Next: the next one shown (round the list) -> "i/m name: PASS|FAIL note"

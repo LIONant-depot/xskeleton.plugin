@@ -151,7 +151,6 @@ namespace xskeleton_editor
         , obj_member<"Pose",   &cp_pose_row::m_Label,  member_flags<flags::SHOW_READONLY>, member_help<"The bone pulled and the point it must reach (model space, metres).">>
         , obj_member<"Result", &cp_pose_row::m_Result, member_flags<flags::SHOW_READONLY>, member_help<"Reached, or how far it missed and why. Poses after a miss are not run.">>
         , XSK_CP_BUTTON("SavePose",   cp_pose_row, "Save pose", m_bSave,   "This pose becomes the pull you are holding now (one undo step).")
-        , XSK_CP_BUTTON("DeletePose", cp_pose_row, "Delete pose", m_bDelete, "Removes this pose from the test (one undo step).")
         )
     };
     struct cp_test_row
@@ -164,8 +163,7 @@ namespace xskeleton_editor
         ( "Test", cp_test_row
         , obj_member<"Name",   &cp_test_row::m_Name,   member_flags<flags::SHOW_READONLY> >
         , obj_member<"Passed", &cp_test_row::m_Passed, member_flags<flags::SHOW_READONLY>, member_help<"Every pose reached, each held while the next was solved. Re-run after every limit change.">>
-        , obj_member<"Poses",  &cp_test_row::m_Poses,  member_array_size_readonly<> >
-        , XSK_CP_BUTTON("AddPose",    cp_test_row, "Add the held pull as the next pose", m_bAdd, "Pull a bone first: that pull becomes this test's next pose (one undo step).")
+        , obj_member<"Poses",  &cp_test_row::m_Poses,  member_help<"+ adds the held pull as the next pose (and pins it); the trashcan deletes one. One undo step each.">>
         , XSK_CP_BUTTON("Show",       cp_test_row, "Show", m_bShow, "Runs this test in the view: its poses in order, left on the last one solved.")
         )
     };
