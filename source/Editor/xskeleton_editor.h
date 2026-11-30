@@ -3621,20 +3621,6 @@ namespace xskeleton_editor
             for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = T.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
             T.m_AtStop.resize(m_bTestPose ? m_AtLimit.size() : 0);
             for (std::size_t i = 0; i < T.m_AtStop.size(); ++i) { auto& R = T.m_AtStop[i]; R.m_Label = m_JNames[std::size_t(m_AtLimit[i].first)]; R.m_Detail = m_AtLimit[i].second; R.m_Bone = m_AtLimit[i].first; R.m_bHasB = false; }
-            // the saved tests (goals; Tomas 2026-11-30: a list of points, pass / fail, Run all, Next) - re-run when the limits changed
-            if (auto* pDesc = Desc())
-            {
-                if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
-                int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
-                auto& P = T.m_Saved;
-                P.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none saved: pull a bone, then Save the current test") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
-                P.m_Rows.resize(pDesc->m_PoseChecks.size());
-                for (std::size_t i = 0; i < P.m_Rows.size(); ++i)
-                {
-                    auto& R = P.m_Rows[i]; const bool bPass = i < m_CheckRes.size() && m_CheckRes[i].m_bPass;
-                    R.m_Label = pDesc->m_PoseChecks[i].m_Name; R.m_Detail = (bPass ? "PASS: " : "FAIL: ") + (i < m_CheckRes.size() ? m_CheckRes[i].m_Note : std::string()); R.m_Index = int(i); R.m_bHasB = true;
-                }
-            }
         }
         void ApplyTest(cp_test& T) noexcept
         {
@@ -3648,9 +3634,28 @@ namespace xskeleton_editor
             if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
             if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
             for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
+        }
+        // The saved tests (goals): the skeleton's data, so on the right - the IK tab and the Joint Limits panel show this one list (Tomas 2026-11-30)
+        void SyncSaved(cp_poses& P) noexcept
+        {
+            // the saved tests (goals; Tomas 2026-11-30: a list of points, pass / fail, Run all, Next) - re-run when the limits changed
             if (auto* pDesc = Desc())
             {
-                auto& P = T.m_Saved;
+                if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
+                int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
+                P.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none saved: pull a bone, then Save the current test") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
+                P.m_Rows.resize(pDesc->m_PoseChecks.size());
+                for (std::size_t i = 0; i < P.m_Rows.size(); ++i)
+                {
+                    auto& R = P.m_Rows[i]; const bool bPass = i < m_CheckRes.size() && m_CheckRes[i].m_bPass;
+                    R.m_Label = pDesc->m_PoseChecks[i].m_Name; R.m_Detail = (bPass ? "PASS: " : "FAIL: ") + (i < m_CheckRes.size() ? m_CheckRes[i].m_Note : std::string()); R.m_Index = int(i); R.m_bHasB = true;
+                }
+            }
+        }
+        void ApplySaved(cp_poses& P) noexcept
+        {
+            if (auto* pDesc = Desc())
+            {
                 if (std::exchange(P.m_bSave, false)) m_JointMsg = SaveCheck("");
                 if (std::exchange(P.m_bRunAll, false)) m_JointMsg = RunAllChecks();
                 if (std::exchange(P.m_bNext, false)) m_JointMsg = NextCheck();
@@ -3930,7 +3935,9 @@ namespace xskeleton_editor
             m_IK.m_bTryOK = Guess.m_bOK && !bSameAsGuess;
             m_IK.m_TryLabel = !Guess.m_bOK ? "Try your best (compile the skeleton first)" : bSameAsGuess ? "Try your best (nothing to change: the rows are its result)" : "Try your best";
 
+            SyncSaved(m_IK.m_Saved);
             m_IKInspector.Show();
+            ApplySaved(m_IK.m_Saved);
 
 
             if (std::exchange(m_IK.m_bTry, false)) { (void)TryYourBestLimbs(); return; }
@@ -3953,10 +3960,10 @@ namespace xskeleton_editor
 
         void RenderConstraintsPanel() noexcept
         {
-            SyncConstraints();
+            SyncConstraints(); SyncSaved(m_CProps.m_Saved);
             m_ConstraintsInspector.Show();
             m_bCPCommitted = !ImGui::IsAnyItemActive();      // (an edit is applied when it ends - a drag is not an undo step per frame)
-            ApplyConstraints();
+            ApplyConstraints(); ApplySaved(m_CProps.m_Saved);
             m_Scene.m_State.m_bHideLabel = !m_CProps.m_Test.m_bShowLabels;      // (the camera globe's distance words follow Show labels too)
         }
 

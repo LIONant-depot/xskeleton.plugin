@@ -162,7 +162,6 @@ namespace xskeleton_editor
         cp_pin              m_PinMode = cp_pin::BOTH;
         std::string         m_Result;
         std::vector<cp_row> m_Pins, m_AtStop;
-        cp_poses            m_Saved;
         bool                m_bPin = false, m_bClearPins = false, m_bReset = false;
         XPROPERTY_DEF
         ( "TestPose", cp_test
@@ -175,7 +174,6 @@ namespace xskeleton_editor
         , obj_member<"Pins",        &cp_test::m_Pins, member_array_size_readonly<> >
         , obj_member<"Result",      &cp_test::m_Result, member_flags<flags::SHOW_READONLY>, member_help<"The last pull: reached or how far short and why; the twist; how far the elbow/knee swung; whether the feet and pins held.">>
         , obj_member<"AtAStop",     &cp_test::m_AtStop, member_array_size_readonly<> >
-        , obj_member<"SavedTests",  &cp_test::m_Saved >
         , XSK_CP_BUTTON("ResetTestPose", cp_test, "Reset the test pose", m_bReset, "The pose goes back to rest (limits are never touched by it).")
         )
     };
@@ -213,6 +211,7 @@ namespace xskeleton_editor
         std::string         m_Message;
         cp_selected         m_Sel;
         cp_test             m_Test;
+        cp_poses            m_Saved;      // (the saved tests are the skeleton's data: on the right, the IK tab shows the same list)
         std::vector<cp_row> m_Attention;
         cp_whole            m_Whole;
         cp_from_anims       m_FromAnims;
@@ -221,6 +220,7 @@ namespace xskeleton_editor
         , obj_member<"LimitsOn",        &constraints_props::m_bLimitsOn, member_help<"Off: what you see is a preview (compiled skeletons have no limits). On: the limits are compiled; the profile is pinned.">>
         , obj_member<"Message",         &constraints_props::m_Message, member_flags<flags::SHOW_READONLY>, member_dynamic_flags<+[](const constraints_props& O) { xproperty::flags::type F{}; F.m_bDontShow = O.m_Message.empty(); return F; }> >
         , obj_member<"Selected",        &constraints_props::m_Sel >
+        , obj_member<"SavedTests",      &constraints_props::m_Saved >
         , obj_member<"NeedsAttention",  &constraints_props::m_Attention, member_array_size_readonly<> >
         , obj_member<"WholeSkeleton",   &constraints_props::m_Whole >
         , obj_member<"SetConstraintsFromAnimations", &constraints_props::m_FromAnims >

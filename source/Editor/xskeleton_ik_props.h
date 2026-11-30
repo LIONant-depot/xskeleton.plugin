@@ -41,6 +41,7 @@ namespace xskeleton_editor
         xskeleton_desc::limb_setup              m_Setup = xskeleton_desc::limb_setup::AUTO;
         std::string                             m_Body;
         std::vector<ik_row>                     m_Limbs;
+        cp_poses                                m_Saved;      // the saved tests (goals; the skeleton's data, so on the right - Tomas 2026-11-30), the same list as Joint Limits
         std::string                             m_Origin, m_Problems, m_TryLabel = "Try your best";
         bool                                    m_bTry = false, m_bTryOK = true;
         XPROPERTY_DEF
@@ -53,6 +54,7 @@ namespace xskeleton_editor
                     , member_help<"Writes the guess (a humanoid by its names: xLION IK for Humans; any other body: its legs) into the rows; then fix what it got wrong. Greyed when it would change nothing">
                     , member_dynamic_flags<+[](const ik_props& O) { xproperty::flags::type F{}; F.m_bShowReadOnly = !O.m_bTryOK; return F; }> >
         , obj_member<"Problems", &ik_props::m_Problems, member_flags<flags::SHOW_READONLY>, member_help<"Limbs that cannot be used, and why">>
+        , obj_member<"SavedTests", &ik_props::m_Saved >
         )
     };
     XPROPERTY_REG(ik_row)
