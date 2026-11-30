@@ -3704,7 +3704,7 @@ namespace xskeleton_editor
             if (!pDesc) return;
             if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
             int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
-            P.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none: pull a bone, then New test") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
+            P.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none: + adds one (pull a bone first: the pull is its first pose)") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
             P.m_Tests.resize(pDesc->m_PoseChecks.size());
             for (std::size_t i = 0; i < P.m_Tests.size(); ++i)
             {
