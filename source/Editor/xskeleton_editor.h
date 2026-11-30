@@ -684,6 +684,8 @@ namespace xskeleton_editor
         std::string                                             m_ErrorMessage;
         std::unordered_map<std::uint32_t, std::string>          m_Names, m_RawNames;    // by CRC of the display name: the name, and the raw import name it came from
         std::vector<bone_world>                                 m_WorldFrozen, m_WorldBind, m_Scaled;
+        xmath::fvec3                                            m_ShadowCenter{};       // the bones as drawn this frame: what the shadow fits
+        float                                                   m_ShadowRadius = 1.0f;
         std::vector<bool>                                       m_IsTwist;
         std::vector<std::uint8_t>                               m_Kinds;        // per bone, resolved_kind (R170)
 
@@ -1875,7 +1877,7 @@ namespace xskeleton_editor
         void RenderViewport() noexcept
         {
             m_CameraToolbar.Render(ImGui::GetContentRegionAvail(), m_Scene.m_State, [this] { RenderViewportBody(); }
-                                  , [this](bool) { (void)EditModeCombo(110.0f); return true; }      // (R197: the mode leads the toolbar of the view where the editing happens)
+                                  , [this](bool) { (void)EditModeCombo(); return true; }      // (R197: the mode leads the toolbar of the view where the editing happens)
                                   , [this](bool bHorizontal, float ButtonHeight)
                                     {
                                         xeditor::scale_reference::Button(bHorizontal, ButtonHeight);
@@ -2000,7 +2002,13 @@ namespace xskeleton_editor
             }
             m_Scene.SetLines(m_Outline);
             m_Scene.SetFill(m_Fill);
-            m_Scene.RenderShadow(*pWindow);
+            {   // the shadow fits the bones as they are drawn now: fitted to the rest bounds, a pose reaching past them lost its shadow (Tomas 2026-11-30, an arm raised)
+                xmath::fvec3 Lo = m_Scene.m_Center, Hi = m_Scene.m_Center;
+                for (const auto& W : m_Scaled) { const auto& P = W.m_Position; Lo = xmath::fvec3(std::min(Lo.m_X, P.m_X), std::min(Lo.m_Y, P.m_Y), std::min(Lo.m_Z, P.m_Z)); Hi = xmath::fvec3(std::max(Hi.m_X, P.m_X), std::max(Hi.m_Y, P.m_Y), std::max(Hi.m_Z, P.m_Z)); }
+                m_ShadowCenter = (Lo + Hi) * 0.5f;
+                m_ShadowRadius = std::max((Hi - Lo).Length() * 0.5f + m_Scene.m_Radius * 0.15f, m_Scene.m_Radius * 0.5f);      // (+ the flesh around the bones)
+            }
+            m_Scene.RenderShadow(*pWindow, &m_ShadowCenter, m_ShadowRadius);
 
             RenderSkinUnder(*pSkeleton, Min, Avail, Scale);      // (before the bones: they draw over it)
             xgpu::tools::imgui::AddCustomRenderCallback([this](xgpu::cmd_buffer& CmdBuffer, const ImVec2&, const ImVec2&)
@@ -3490,7 +3498,7 @@ namespace xskeleton_editor
             m_SkinUnder.PoseFrom(Skel, m_SrcWorlds, *pSkinSkel, m_SkinWorlds);
             const auto S = xmath::fmat4(xmath::fvec3(Scale, Scale, Scale), xmath::fquat::fromIdentity(), xmath::fvec3(0, 0, 0));
             for (auto& W : m_SkinWorlds) W = S * W;
-            m_SkinUnder.RenderCam(*pSkin, *pSkinSkel, m_SkinWorlds, m_Scene.m_View, m_Scene.m_Center, m_Scene.m_Radius, Min, Avail, m_bOpen);
+            m_SkinUnder.RenderCam(*pSkin, *pSkinSkel, m_SkinWorlds, m_Scene.m_View, m_ShadowCenter, m_ShadowRadius, Min, Avail, m_bOpen);      // (its shadow fits the pose too)
         }
 
         // Each PreviewSkin bone (as last drawn) against the skeleton bone of the same name as drawn: the skin must sit on the bones
