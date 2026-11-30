@@ -31,6 +31,7 @@
 #include "plugins/xgeom_skin.plugin/source/Editor/xgeom_skin_editor_under.h"
 #include "xskeleton_constraints_props.h"     // the Constraints panel as properties     // the skin under the bones (Test: a bad limit shows as a broken mesh, R174)
 #include "xskeleton_ik_props.h"     // the IK tab (R191)
+#include "source/Tools/Editor/xeditor_bone_field.h"     // the IK tab picks bones (R194)
 #include <functional>
 #include <unordered_map>
 
@@ -647,6 +648,8 @@ namespace xskeleton_editor
         set_limbs_cmd                                           m_SetLimbs;
         xeditor::inspector_panel                                m_IKInspector{ "IK" };
         ik_props                                                m_IK;
+        std::vector<std::string>                                m_IKBones;      // the bone names the IK tab's pickers list (hierarchy order)
+        std::function<void(xproperty::inspector&, const xproperty::type::object&, void*, std::string_view, const xproperty::any&, bool&)> m_OnIKBone;
         mask_layer_cmd                                          m_AddMaskLayer, m_RemoveMaskLayer, m_RenameMaskLayer;
         match_lod_cmd                                           m_MatchLOD;
         set_mask_weight_cmd                                     m_SetMaskWeight;
@@ -833,6 +836,12 @@ namespace xskeleton_editor
             m_SettingsInspector.BindObject(*xproperty::getObjectByType<view_settings>(), &m_Settings);
             m_ConstraintsInspector.BindObject(*xproperty::getObjectByType<constraints_props>(), &m_CProps);
             m_IKInspector.BindObject(*xproperty::getObjectByType<ik_props>(), &m_IK);
+            m_OnIKBone = [this](xproperty::inspector& I, const xproperty::type::object& O, void* pInstance, std::string_view Path, const xproperty::any& V, bool& bHandled)
+            {
+                const bool bBone = Path.ends_with("BodyBone") || (Path.find("Limbs") != std::string_view::npos && (Path.ends_with("/Start") || Path.ends_with("/End")));
+                if (bBone) xeditor::bone_field::DrawFrom(m_IKBones, I, O, pInstance, Path, V, bHandled);      // (no bones yet: the plain field stays)
+            };
+            m_IKInspector.m_Inspector.m_OnCustomRenderReplaceValue.Register(m_OnIKBone);
             m_SetupInspector.BindObject(*xproperty::getObjectByType<template_panel>(), &m_TemplateUI);
             m_SetupInspector.m_Inspector.m_OnChangeEvent.m_Delegates.clear();
             m_SetupInspector.m_Inspector.m_OnChangeEvent.Register<&session::OnTemplateChange>(*this);
@@ -3496,6 +3505,31 @@ namespace xskeleton_editor
         // The Constraints panel through the shared inspector (properties, the editor's theme): Sync fills m_CProps, the inspector draws it,
         // Apply turns what changed and the buttons pressed into the same commands as before..
         //----------------------------------------------------------------------------------------
+        // The test pose's properties (pull, feet planted, pins), shared by the Constraints and IK tabs (R194 sibling parity): one state, two views
+        void SyncTest(cp_test& T) noexcept
+        {
+            T.m_bFeetPlanted = FeetPlanted();      // (the feet pinned: unpinning a foot by hand unticks it)
+            T.m_DragAlong = static_cast<cp_drag>(m_PullAxis); T.m_PinMode = static_cast<cp_pin>(m_PinMode);      // (was inside the comment above: a second view of the test would have fought over them)
+            T.m_Result = !m_bTestPose ? std::string("(no test pose: drag the orange handle)") : m_PullNote.empty() ? std::string("test pose, not saved") : m_PullNote + (m_bPullHeld ? "  (held: change a limit and it solves again)" : "");
+            T.m_Pins.resize(m_Pins.size());
+            for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = T.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
+            T.m_AtStop.resize(m_bTestPose ? m_AtLimit.size() : 0);
+            for (std::size_t i = 0; i < T.m_AtStop.size(); ++i) { auto& R = T.m_AtStop[i]; R.m_Label = m_JNames[std::size_t(m_AtLimit[i].first)]; R.m_Detail = m_AtLimit[i].second; R.m_Bone = m_AtLimit[i].first; R.m_bHasB = false; }
+        }
+        void ApplyTest(cp_test& T) noexcept
+        {
+            if (T.m_bFeetPlanted != FeetPlanted()) m_JointMsg = SetPlantFeet(T.m_bFeetPlanted);
+            m_PullAxis = int(T.m_DragAlong); m_PinMode = int(T.m_PinMode);
+            if (std::exchange(T.m_bPin, false))
+            {
+                const int bs = SelectedJoint();
+                m_JointMsg = std::any_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == bs; }) ? UnpinBone(bs) : PinBone(bs, m_PinMode);
+            }
+            if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
+            if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
+            for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
+        }
+
         // The IK tab (R191): the descriptor's limbs shown as properties; an edit or Try your best becomes one SetLimbs command
         static std::string LimbsText(const std::vector<xskeleton_desc::limb>& L) noexcept
         {
@@ -3511,61 +3545,132 @@ namespace xskeleton_editor
         {
             return m_Undo.Execute(std::format("SetLimbs -Setup {} -Body {} -Limbs {} -From {}", S == xskeleton_desc::limb_setup::CUSTOM ? "Custom" : "Auto", xeditor::Quote(Body), xeditor::Quote(LimbsText(L)), xeditor::Quote(From)));
         }
-        // Try your best (the IK tab's button and LimbsTryYourBest): a humanoid by its names gets xLION IK for Humans (R192), any other body the guess
-        std::string TryYourBestLimbs() noexcept
+        // What Try your best gives (R192): a humanoid by its names gets xLION IK for Humans, any other body the guess (its legs as Plant)
+        struct limb_guess { std::string m_Body, m_From, m_Say; std::vector<xskeleton_desc::limb> m_Limbs; bool m_bOK = false; };
+        limb_guess GuessLimbs() noexcept
         {
-            auto* pD = Desc();
+            limb_guess G; auto* pD = Desc();
             std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
-            if (!pD || !JointRig(Nm, Pa, Rp)) return "LimbsTryYourBest: compile the skeleton first";
+            if (!pD || !JointRig(Nm, Pa, Rp)) return G;
+            G.m_bOK = true;
             std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
-            // a humanoid by its names (its template, or Auto's family - R186: never a guess past a name mismatch): xLION IK for Humans (R192)
+            // a humanoid by its names (its template, or Auto's family - R186: never a guess past a name mismatch)
             std::string Chosen; for (const auto& I : xskeleton_desc::skeleton_template_v) if (I.m_Value == std::uint32_t(pD->m_Template) && pD->m_Template != xskeleton_desc::skeleton_template::AUTO && pD->m_Template != xskeleton_desc::skeleton_template::NONE) Chosen = I.m_pName;
             if (const auto Ready = xanimation::ReadinessOf(xanimation::skeleton_view{ Pa }, Vw, Rp, Chosen); Ready.m_bBody && Ready.m_Family.m_Family != "Generic" && pD->m_Template != xskeleton_desc::skeleton_template::NONE)
             {
                 const auto M = xanimation::MapHumanoid(xanimation::skeleton_view{ Pa }, Vw, Rp);
-                std::vector<xskeleton_desc::limb> L;
                 for (const auto& H : xanimation::humans_ik_v1_v) if (M.has(H.m_Start) && M.has(H.m_End))
-                    L.push_back({ .m_Name = H.m_pName, .m_Start = Nm[std::size_t(M.bone(H.m_Start))], .m_End = Nm[std::size_t(M.bone(H.m_End))], .m_Use = H.m_bPlant ? xskeleton_desc::limb_use::PLANT : xskeleton_desc::limb_use::REACH });
-                if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, Nm[std::size_t(M.bone(xanimation::humanoid_role::HIPS))], L, std::format("{} ({} names)", xanimation::humans_ik_v1_name_v, Ready.m_Family.m_Family)); !Err.empty()) return Err;
-                return std::format("xLION IK for Humans ({}): {} limbs", Ready.m_Family.m_Family, L.size());
+                    G.m_Limbs.push_back({ .m_Name = H.m_pName, .m_Start = Nm[std::size_t(M.bone(H.m_Start))], .m_End = Nm[std::size_t(M.bone(H.m_End))], .m_Use = H.m_bPlant ? xskeleton_desc::limb_use::PLANT : xskeleton_desc::limb_use::REACH });
+                G.m_Body = Nm[std::size_t(M.bone(xanimation::humanoid_role::HIPS))];
+                G.m_From = std::format("{} ({} names)", xanimation::humans_ik_v1_name_v, Ready.m_Family.m_Family);
+                G.m_Say  = std::format("xLION IK for Humans ({}): {} limbs", Ready.m_Family.m_Family, G.m_Limbs.size());
+                return G;
             }
-            // any other body: the guess (Auto) written down as a Custom list - the body bone and each leg found, thigh to foot, as Plant
-            xskeleton_desc::descriptor Guess; Guess.m_LimbSetup = xskeleton_desc::limb_setup::AUTO;
-            const auto R = xskeleton_joints::ResolveBodyRig(Guess, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
-            std::vector<xskeleton_desc::limb> L;
-            for (const auto& G : R.m_Legs) L.push_back({ .m_Name = std::format("Leg {}", L.size() + 1), .m_Start = Nm[std::size_t(G.m_Thigh)], .m_End = Nm[std::size_t(G.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
-            if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string(), L, "Try your best (guessed: check it)"); !Err.empty()) return Err;
-            return std::format("guessed (not a humanoid by its names): {} legs", L.size());
+            xskeleton_desc::descriptor Auto; Auto.m_LimbSetup = xskeleton_desc::limb_setup::AUTO;
+            const auto R = xskeleton_joints::ResolveBodyRig(Auto, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
+            for (const auto& L : R.m_Legs) G.m_Limbs.push_back({ .m_Name = std::format("Leg {}", G.m_Limbs.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
+            G.m_Body = R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string();
+            G.m_From = "Try your best (guessed: check it)";
+            G.m_Say  = std::format("guessed (not a humanoid by its names): {} legs", G.m_Limbs.size());
+            return G;
+        }
+        // Try your best (the IK tab's button and LimbsTryYourBest)
+        std::string TryYourBestLimbs() noexcept
+        {
+            const auto G = GuessLimbs();
+            if (!G.m_bOK) return "LimbsTryYourBest: compile the skeleton first";
+            if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, G.m_Body, G.m_Limbs, G.m_From); !Err.empty()) return Err;
+            return G.m_Say;
         }
 
+        // The IK tab: one row per limb (R194: picked bones, the whole chain, guess vs yours, what uses it, reset to the guess), Try your best
+        // greyed when it would change nothing, and the Constraints tab's test pose to see the limbs work
         void RenderIKPanel() noexcept
         {
             auto* pD = Desc();
             if (!pD) return;
-            m_IK.m_Setup = pD->m_LimbSetup; m_IK.m_Body = pD->m_BodyBone; m_IK.m_Limbs = pD->m_Limbs;
-            m_IK.m_Origin = pD->m_LimbSetup == xskeleton_desc::limb_setup::AUTO ? std::string("guessed at every compile (Auto)") : pD->m_LimbsFrom.empty() ? std::string("your list") : pD->m_LimbsFrom;
-            { int nReach = 0; for (const auto& L : pD->m_Limbs) nReach += L.m_Use == xskeleton_desc::limb_use::REACH;
-              m_IK.m_Reach = nReach ? std::format("{} configured - editor posing and runtime goals not connected yet", nReach) : std::string("none"); }
             std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
             const bool bRig = JointRig(Nm, Pa, Rp);
+            m_IKBones = Nm;
             std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
+            const auto Guess = GuessLimbs();
+            const bool bAuto = pD->m_LimbSetup != xskeleton_desc::limb_setup::CUSTOM;
+            // what is in use: Custom, the rows; Auto, the guess the compiler makes (shown so it can be edited: an edit writes it down)
+            xskeleton_joints::body_rig B;
+            std::vector<xskeleton_desc::limb> Shown = pD->m_Limbs; std::string Body = pD->m_BodyBone;
             if (bRig)
             {
-                const auto B = xskeleton_joints::ResolveBodyRig(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp);
-                m_IK.m_Legs = B.m_Rig.valid() ? std::format("hips {}, {} legs", Nm[std::size_t(B.m_Rig.m_Hips)], B.m_Rig.m_Legs.size()) : std::string("no legs (no foot IK)");
-                for (const auto& L : B.m_Rig.m_Legs) m_IK.m_Legs += std::format(": {} > {} > {}", Nm[std::size_t(L.m_Thigh)], Nm[std::size_t(L.m_Calf)], Nm[std::size_t(L.m_Foot)]);
-                m_IK.m_Problems.clear(); for (const auto& W : B.m_Why) m_IK.m_Problems += (m_IK.m_Problems.empty() ? "" : "; ") + W;
-                if (m_IK.m_Problems.empty()) m_IK.m_Problems = "none";
+                B = xskeleton_joints::ResolveBodyRig(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp);
+                if (bAuto)
+                {
+                    Shown.clear(); Body = B.m_Rig.valid() ? Nm[std::size_t(B.m_Rig.m_Hips)] : std::string();
+                    for (const auto& L : B.m_Rig.m_Legs) Shown.push_back({ .m_Name = std::format("Leg {}", Shown.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
+                }
             }
-            else { m_IK.m_Legs = "(compile the skeleton first)"; m_IK.m_Problems.clear(); }
-            m_IKInspector.Show();
-            if (std::exchange(m_IK.m_bTry, false)) { (void)TryYourBestLimbs(); return; }
-            if (m_IK.m_Setup != pD->m_LimbSetup || m_IK.m_Body != pD->m_BodyBone || m_IK.m_Limbs.size() != pD->m_Limbs.size() || LimbsText(m_IK.m_Limbs) != LimbsText(pD->m_Limbs))
+            const auto Idx = [&](const std::string& N) { for (std::size_t i = 0; i < Nm.size(); ++i) if (Nm[i] == N) return int(i); return -1; };
+            const auto GuessRow = [&](const xskeleton_desc::limb& L, std::size_t i) -> const xskeleton_desc::limb*
             {
-                const auto S = m_IK.m_Setup; const auto Body = m_IK.m_Body; const auto L = m_IK.m_Limbs;
-                const auto& F = pD->m_LimbsFrom;
-                (void)SetLimbs(S, Body, L, F.empty() || F.starts_with("modified from ") ? F : "modified from " + F);
+                for (const auto& G : Guess.m_Limbs) if (G.m_Name == L.m_Name) return &G;
+                return i < Guess.m_Limbs.size() ? &Guess.m_Limbs[i] : nullptr;
+            };
+            m_IK.m_Setup = pD->m_LimbSetup; m_IK.m_Body = Body;
+            m_IK.m_Origin = bAuto ? std::string("guessed at every compile (Auto)") : pD->m_LimbsFrom.empty() ? std::string("your list") : pD->m_LimbsFrom;
+            m_IK.m_Limbs.resize(Shown.size());
+            for (std::size_t i = 0; i < Shown.size(); ++i)
+            {
+                const auto& L = Shown[i]; auto& R = m_IK.m_Limbs[i];
+                R.m_Name = L.m_Name; R.m_Start = L.m_Start; R.m_End = L.m_End; R.m_Use = L.m_Use; R.m_bReset = false;
+                // the chain, Start to End, as the hierarchy has it
+                const int s = Idx(L.m_Start), e = Idx(L.m_End);
+                std::vector<int> C; for (int b = e; b >= 0; b = Pa[std::size_t(b)]) { C.push_back(b); if (b == s) break; }
+                if (s < 0 || e < 0) R.m_Chain = std::format("'{}' is not a bone here", s < 0 ? L.m_Start : L.m_End);
+                else if (C.back() != s) R.m_Chain = std::format("{} is not under {}", L.m_End, L.m_Start);
+                else { R.m_Chain.clear(); for (auto It = C.rbegin(); It != C.rend(); ++It) R.m_Chain += (R.m_Chain.empty() ? "" : " > ") + Nm[std::size_t(*It)]; }
+                // the guess / the preset, or yours
+                const auto* pG = GuessRow(L, i);
+                const bool bSame = pG && pG->m_Start == L.m_Start && pG->m_End == L.m_End && pG->m_Use == L.m_Use;
+                R.m_bYours = !bAuto && !bSame && pG;
+                R.m_Source = bAuto ? "guessed (Auto)" : bSame ? (Guess.m_From.starts_with("Try your best") ? "the guess" : "the preset") : "set by you";
+                // what uses it
+                if (L.m_Use == xskeleton_desc::limb_use::NONE) R.m_Status = "nothing (Use: None)";
+                else if (L.m_Use == xskeleton_desc::limb_use::REACH) R.m_Status = "stored; dragging it in the editor and goals in Play come next";
+                else
+                {
+                    const bool bUsed = e >= 0 && std::any_of(B.m_Rig.m_Legs.begin(), B.m_Rig.m_Legs.end(), [&](const auto& G) { return G.m_Foot == e; });
+                    R.m_Status = bUsed ? "foot IK and Feet planted" : "not used: see Problems";
+                }
             }
+            m_IK.m_Problems.clear(); for (const auto& W : B.m_Why) m_IK.m_Problems += (m_IK.m_Problems.empty() ? "" : "; ") + W;
+            if (!bRig) m_IK.m_Problems = "(compile the skeleton first)"; else if (m_IK.m_Problems.empty()) m_IK.m_Problems = "none";
+            // Try your best: only when it would change something (R194: an action that cannot work is disabled, with the reason)
+            const bool bSameAsGuess = Guess.m_bOK && !bAuto && Body == Guess.m_Body && LimbsText(Shown) == LimbsText(Guess.m_Limbs);
+            m_IK.m_bTryOK = Guess.m_bOK && !bSameAsGuess;
+            m_IK.m_TryLabel = !Guess.m_bOK ? "Try your best (compile the skeleton first)" : bSameAsGuess ? "Try your best (nothing to change: the rows are its result)" : "Try your best";
+            // the test pose: the Constraints tab's (one state, one switch)
+            m_IK.m_bPose = m_bJointsMode;
+            const bool bJoints = UpdateJoints();
+            if (bJoints) SyncTest(m_IK.m_Test);
+
+            m_IKInspector.Show();
+
+
+            if (m_IK.m_bPose != m_bJointsMode) { m_bJointsMode = m_IK.m_bPose; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
+            if (bJoints) ApplyTest(m_IK.m_Test);
+            if (std::exchange(m_IK.m_bTry, false)) { (void)TryYourBestLimbs(); return; }
+            const auto From = [&] { const auto& F = pD->m_LimbsFrom; return bAuto ? std::string("modified from the Auto guess") : F.empty() || F.starts_with("modified from ") ? F : "modified from " + F; };
+            std::vector<xskeleton_desc::limb> L; L.reserve(m_IK.m_Limbs.size());
+            bool bReset = false;
+            for (std::size_t i = 0; i < m_IK.m_Limbs.size(); ++i)
+            {
+                auto& R = m_IK.m_Limbs[i];
+                xskeleton_desc::limb E{ .m_Name = R.m_Name, .m_Start = R.m_Start, .m_End = R.m_End, .m_Use = R.m_Use };
+                if (std::exchange(R.m_bReset, false)) if (const auto* pG = GuessRow(E, i)) { E = *pG; bReset = true; }
+                L.push_back(std::move(E));
+            }
+            if (m_IK.m_Setup != pD->m_LimbSetup)
+                (void)SetLimbs(m_IK.m_Setup, Body, m_IK.m_Setup == xskeleton_desc::limb_setup::CUSTOM ? Shown : pD->m_Limbs, bAuto ? std::string("written down from the Auto guess") : pD->m_LimbsFrom);
+            else if (bReset || m_IK.m_Body != Body || LimbsText(L) != LimbsText(Shown))
+                (void)SetLimbs(xskeleton_desc::limb_setup::CUSTOM, m_IK.m_Body, L, From());
         }
 
         void RenderConstraintsPanel() noexcept
@@ -3595,13 +3700,7 @@ namespace xskeleton_editor
                 C.m_Attention.resize(Att.size());
                 for (std::size_t i = 0; i < Att.size(); ++i) { auto& R = C.m_Attention[i]; R.m_Label = m_JNames[Att[i].m_Bone]; R.m_Detail = Att[i].m_Why; R.m_Bone = Att[i].m_Bone; R.m_bHasB = Att[i].m_bFrame; }
             }
-            // the test
-            C.m_Test.m_bFeetPlanted = FeetPlanted();      // (the feet pinned: unpinning a foot by hand unticks it) C.m_Test.m_DragAlong = static_cast<cp_drag>(m_PullAxis); C.m_Test.m_PinMode = static_cast<cp_pin>(m_PinMode);
-            C.m_Test.m_Result = !m_bTestPose ? std::string("(no test pose: drag the orange handle)") : m_PullNote.empty() ? std::string("test pose, not saved") : m_PullNote + (m_bPullHeld ? "  (held: change a limit and it solves again)" : "");
-            C.m_Test.m_Pins.resize(m_Pins.size());
-            for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = C.m_Test.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
-            C.m_Test.m_AtStop.resize(m_bTestPose ? m_AtLimit.size() : 0);
-            for (std::size_t i = 0; i < C.m_Test.m_AtStop.size(); ++i) { auto& R = C.m_Test.m_AtStop[i]; R.m_Label = m_JNames[std::size_t(m_AtLimit[i].first)]; R.m_Detail = m_AtLimit[i].second; R.m_Bone = m_AtLimit[i].first; R.m_bHasB = false; }
+            SyncTest(C.m_Test);
             // the saved test poses (re-run when the limits changed)
             if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
             {
@@ -3670,18 +3769,7 @@ namespace xskeleton_editor
                 if (std::exchange(R.m_bA, false)) m_Selected = { R.m_Bone };
                 if (std::exchange(R.m_bB, false)) { const auto& Fq = m_JointRes.m_Limits[R.m_Bone].m_Frame; m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"", xeditor::Quote(m_JNames[R.m_Bone]), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W)); }
             }
-            // the test
-            auto& T = C.m_Test;
-            if (T.m_bFeetPlanted != FeetPlanted()) m_JointMsg = SetPlantFeet(T.m_bFeetPlanted);
-            m_PullAxis = int(T.m_DragAlong); m_PinMode = int(T.m_PinMode);
-            if (std::exchange(T.m_bPin, false))
-            {
-                const int bs = SelectedJoint();
-                m_JointMsg = std::any_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == bs; }) ? UnpinBone(bs) : PinBone(bs, m_PinMode);
-            }
-            if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
-            if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
-            for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
+            ApplyTest(C.m_Test);
             // the saved test poses
             if (std::exchange(C.m_Poses.m_bSave, false)) m_JointMsg = SaveCheck("");
             for (auto& R : C.m_Poses.m_Rows)
