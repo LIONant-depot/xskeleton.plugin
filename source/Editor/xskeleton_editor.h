@@ -599,6 +599,7 @@ namespace xskeleton_editor
                     m_hPullAxis    = m_Parser.addOption("PullAxis", "Free, X, Y or Z: the pull handle moves only along that model axis (through where the drag started)", false, 1);
                     m_hSaveCheck   = m_Parser.addOption("SaveCheck",   "<name>: the held test (pull, twist, swivel, feet, pins) saved in the skeleton; re-run after every limit edit", false, 1);
                     m_hDeleteCheck = m_Parser.addOption("DeleteCheck", "<name>", false, 1);
+                    m_hNextCheck   = m_Parser.addOption("NextCheck",   "1: the next saved test shown (one per call, round the list); says pass / fail", false, 1);
                     m_hRunChecks   = m_Parser.addOption("RunChecks",   "1: run every saved test pose now; says pass / fail each", false, 1);
                     m_hLoadCheck   = m_Parser.addOption("LoadCheck",   "<name>: that saved test becomes the held test (shown)", false, 1);
                     m_hPin   = m_Parser.addOption("Pin", "\"<bone> [Both|Position|Rotation]\": that bone holds where it is now while anything else is pulled (the body moves around it)", false, 1);
@@ -633,7 +634,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis, m_hMoved;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis, m_hMoved, m_hNextCheck;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -816,6 +817,7 @@ namespace xskeleton_editor
         pose_mode                                               m_PoseBeforeJoints = pose_mode::BIND; bool m_bPoseSaved = false;
         int                                                     m_PullBone = -1, m_PullEff = -1;
         xanimation::pose                                        m_PullBase;
+        int                                                     m_NextCheck = 0;           // Next: the saved test it shows next
         xmath::fvec3                                            m_PullPlane{}, m_PullTargetView{};
         xanimation::ik_task_report                              m_PullRep;
         std::string                                             m_PullNote, m_JointMsg;
@@ -1355,6 +1357,7 @@ namespace xskeleton_editor
                         }
                     }
                     if (SkinC == "1") Said = SkinCheck();
+                    {   std::string Nx; GetArg(Cmd.m_Parser, Cmd.m_hNextCheck, Nx); if (Nx == "1") Said = NextCheck(); }
                     {   std::string Mv; GetArg(Cmd.m_Parser, Cmd.m_hMoved, Mv);
                         if (Mv == "1") Said = MovedBones(); }
                 }
@@ -3618,6 +3621,20 @@ namespace xskeleton_editor
             for (std::size_t i = 0; i < m_Pins.size(); ++i) { static constexpr const char* M[] = { "", "position", "rotation", "position and rotation" }; auto& R = T.m_Pins[i]; R.m_Label = m_JNames[std::size_t(m_Pins[i].m_Bone)]; R.m_Detail = M[m_Pins[i].m_Mode & 3]; R.m_Bone = m_Pins[i].m_Bone; R.m_bHasB = false; }
             T.m_AtStop.resize(m_bTestPose ? m_AtLimit.size() : 0);
             for (std::size_t i = 0; i < T.m_AtStop.size(); ++i) { auto& R = T.m_AtStop[i]; R.m_Label = m_JNames[std::size_t(m_AtLimit[i].first)]; R.m_Detail = m_AtLimit[i].second; R.m_Bone = m_AtLimit[i].first; R.m_bHasB = false; }
+            // the saved tests (goals; Tomas 2026-11-30: a list of points, pass / fail, Run all, Next) - re-run when the limits changed
+            if (auto* pDesc = Desc())
+            {
+                if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
+                int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
+                auto& P = T.m_Saved;
+                P.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none saved: pull a bone, then Save the current test") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
+                P.m_Rows.resize(pDesc->m_PoseChecks.size());
+                for (std::size_t i = 0; i < P.m_Rows.size(); ++i)
+                {
+                    auto& R = P.m_Rows[i]; const bool bPass = i < m_CheckRes.size() && m_CheckRes[i].m_bPass;
+                    R.m_Label = pDesc->m_PoseChecks[i].m_Name; R.m_Detail = (bPass ? "PASS: " : "FAIL: ") + (i < m_CheckRes.size() ? m_CheckRes[i].m_Note : std::string()); R.m_Index = int(i); R.m_bHasB = true;
+                }
+            }
         }
         void ApplyTest(cp_test& T) noexcept
         {
@@ -3631,6 +3648,37 @@ namespace xskeleton_editor
             if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
             if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
             for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
+            if (auto* pDesc = Desc())
+            {
+                auto& P = T.m_Saved;
+                if (std::exchange(P.m_bSave, false)) m_JointMsg = SaveCheck("");
+                if (std::exchange(P.m_bRunAll, false)) m_JointMsg = RunAllChecks();
+                if (std::exchange(P.m_bNext, false)) m_JointMsg = NextCheck();
+                for (auto& R : P.m_Rows)
+                {
+                    if (R.m_Index < 0 || R.m_Index >= int(pDesc->m_PoseChecks.size())) continue;
+                    if (std::exchange(R.m_bA, false)) { const auto Ck = pDesc->m_PoseChecks[std::size_t(R.m_Index)]; ApplyCheck(Ck); m_NextCheck = R.m_Index + 1; m_JointMsg = "showing test pose " + Ck.m_Name; }
+                    if (std::exchange(R.m_bB, false)) { m_JointMsg = DeleteCheck(R.m_Label); break; }
+                }
+            }
+        }
+        // Run all: every saved test now -> "n of m pass"; Next: the next one shown (round the list) -> "i/m name: PASS|FAIL note"
+        std::string RunAllChecks() noexcept
+        {
+            RunChecks();
+            int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
+            return m_CheckRes.empty() ? std::string("Run all: no saved test") : std::format("Run all: {} of {} pass", nPass, m_CheckRes.size());
+        }
+        std::string NextCheck() noexcept
+        {
+            auto* pDesc = Desc();
+            if (!pDesc || pDesc->m_PoseChecks.empty()) return "Next: no saved test";
+            const int n = int(pDesc->m_PoseChecks.size()), i = ((m_NextCheck % n) + n) % n;
+            m_NextCheck = i + 1;
+            const auto Ck = pDesc->m_PoseChecks[std::size_t(i)];
+            if (!ApplyCheck(Ck)) return std::format("Next {}/{} {}: its bones are gone", i + 1, n, Ck.m_Name);
+            const bool bPass = m_PullRep.m_Status == xanimation::ik_status::REACHED && m_PullNote.find("slid") == std::string::npos;
+            return std::format("Next {}/{} {}: {} {}", i + 1, n, Ck.m_Name, bPass ? "PASS" : "FAIL", m_PullNote);
         }
 
         // The IK tab (R191): the descriptor's limbs shown as properties; an edit or Try your best becomes one SetLimbs command
@@ -3930,18 +3978,6 @@ namespace xskeleton_editor
                 C.m_Attention.resize(Att.size());
                 for (std::size_t i = 0; i < Att.size(); ++i) { auto& R = C.m_Attention[i]; R.m_Label = m_JNames[Att[i].m_Bone]; R.m_Detail = Att[i].m_Why; R.m_Bone = Att[i].m_Bone; R.m_bHasB = Att[i].m_bFrame; }
             }
-            // the saved test poses (re-run when the limits changed)
-            if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
-            {
-                int nPass = 0; for (const auto& Rz : m_CheckRes) nPass += Rz.m_bPass;
-                C.m_Poses.m_Summary = pDesc->m_PoseChecks.empty() ? std::string("none saved") : std::format("{} of {} pass", nPass, pDesc->m_PoseChecks.size());
-                C.m_Poses.m_Rows.resize(pDesc->m_PoseChecks.size());
-                for (std::size_t i = 0; i < C.m_Poses.m_Rows.size(); ++i)
-                {
-                    auto& R = C.m_Poses.m_Rows[i]; const bool bPass = i < m_CheckRes.size() && m_CheckRes[i].m_bPass;
-                    R.m_Label = pDesc->m_PoseChecks[i].m_Name; R.m_Detail = (bPass ? "PASS: " : "FAIL: ") + (i < m_CheckRes.size() ? m_CheckRes[i].m_Note : std::string()); R.m_Index = int(i); R.m_bHasB = true;
-                }
-            }
             // the selected bone
             const int b = SelectedJoint();
             auto& S = C.m_Sel;
@@ -3997,14 +4033,6 @@ namespace xskeleton_editor
             {
                 if (std::exchange(R.m_bA, false)) m_Selected = { R.m_Bone };
                 if (std::exchange(R.m_bB, false)) { const auto& Fq = m_JointRes.m_Limits[R.m_Bone].m_Frame; m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"", xeditor::Quote(m_JNames[R.m_Bone]), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W)); }
-            }
-            // the saved test poses
-            if (std::exchange(C.m_Poses.m_bSave, false)) m_JointMsg = SaveCheck("");
-            for (auto& R : C.m_Poses.m_Rows)
-            {
-                if (R.m_Index < 0 || R.m_Index >= int(pDesc->m_PoseChecks.size())) continue;
-                if (std::exchange(R.m_bA, false)) { const auto Ck = pDesc->m_PoseChecks[std::size_t(R.m_Index)]; ApplyCheck(Ck); m_JointMsg = "showing test pose " + Ck.m_Name; }
-                if (std::exchange(R.m_bB, false)) { m_JointMsg = DeleteCheck(R.m_Label); break; }
             }
             // the selected bone
             auto& S = C.m_Sel;

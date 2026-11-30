@@ -139,6 +139,21 @@ namespace xskeleton_editor
         )
     };
 
+    struct cp_poses
+    {
+        std::string         m_Summary;
+        std::vector<cp_row> m_Rows;
+        bool                m_bSave = false, m_bRunAll = false, m_bNext = false;
+        XPROPERTY_DEF
+        ( "TestPoses", cp_poses
+        , obj_member<"Summary", &cp_poses::m_Summary, member_flags<flags::SHOW_READONLY>, member_help<"Saved tests (goals): a bone, where it must reach, the twist, the feet and pins. Re-run after every limit change (undo included).">>
+        , XSK_CP_BUTTON("SaveCurrentTest", cp_poses, "Save the current test", m_bSave, "Saves the held pull (target, twist, swivel, feet, pins) in the skeleton.")
+        , XSK_CP_BUTTON("RunAll", cp_poses, "Run all", m_bRunAll, "Every saved test, one after the other, on the current limits and IK: pass or fail each.")
+        , XSK_CP_BUTTON("Next", cp_poses, "Next", m_bNext, "Shows the next saved test (one per click, round the list) and says whether it passes.")
+        , obj_member<"Poses",   &cp_poses::m_Rows, member_array_size_readonly<> >
+        )
+    };
+
     struct cp_test
     {
         bool                m_bFeetPlanted = false;
@@ -147,6 +162,7 @@ namespace xskeleton_editor
         cp_pin              m_PinMode = cp_pin::BOTH;
         std::string         m_Result;
         std::vector<cp_row> m_Pins, m_AtStop;
+        cp_poses            m_Saved;
         bool                m_bPin = false, m_bClearPins = false, m_bReset = false;
         XPROPERTY_DEF
         ( "TestPose", cp_test
@@ -159,20 +175,8 @@ namespace xskeleton_editor
         , obj_member<"Pins",        &cp_test::m_Pins, member_array_size_readonly<> >
         , obj_member<"Result",      &cp_test::m_Result, member_flags<flags::SHOW_READONLY>, member_help<"The last pull: reached or how far short and why; the twist; how far the elbow/knee swung; whether the feet and pins held.">>
         , obj_member<"AtAStop",     &cp_test::m_AtStop, member_array_size_readonly<> >
+        , obj_member<"SavedTests",  &cp_test::m_Saved >
         , XSK_CP_BUTTON("ResetTestPose", cp_test, "Reset the test pose", m_bReset, "The pose goes back to rest (limits are never touched by it).")
-        )
-    };
-
-    struct cp_poses
-    {
-        std::string         m_Summary;
-        std::vector<cp_row> m_Rows;
-        bool                m_bSave = false;
-        XPROPERTY_DEF
-        ( "TestPoses", cp_poses
-        , obj_member<"Summary", &cp_poses::m_Summary, member_flags<flags::SHOW_READONLY>, member_help<"Saved test poses are re-run after every limit change (undo included).">>
-        , XSK_CP_BUTTON("SaveCurrentTest", cp_poses, "Save the current test", m_bSave, "Saves the held pull (target, twist, swivel, feet, pins) in the skeleton.")
-        , obj_member<"Poses",   &cp_poses::m_Rows, member_array_size_readonly<> >
         )
     };
 
@@ -209,7 +213,6 @@ namespace xskeleton_editor
         std::string         m_Message;
         cp_selected         m_Sel;
         cp_test             m_Test;
-        cp_poses            m_Poses;
         std::vector<cp_row> m_Attention;
         cp_whole            m_Whole;
         cp_from_anims       m_FromAnims;
@@ -218,7 +221,6 @@ namespace xskeleton_editor
         , obj_member<"LimitsOn",        &constraints_props::m_bLimitsOn, member_help<"Off: what you see is a preview (compiled skeletons have no limits). On: the limits are compiled; the profile is pinned.">>
         , obj_member<"Message",         &constraints_props::m_Message, member_flags<flags::SHOW_READONLY>, member_dynamic_flags<+[](const constraints_props& O) { xproperty::flags::type F{}; F.m_bDontShow = O.m_Message.empty(); return F; }> >
         , obj_member<"Selected",        &constraints_props::m_Sel >
-        , obj_member<"TestPoses",       &constraints_props::m_Poses >
         , obj_member<"NeedsAttention",  &constraints_props::m_Attention, member_array_size_readonly<> >
         , obj_member<"WholeSkeleton",   &constraints_props::m_Whole >
         , obj_member<"SetConstraintsFromAnimations", &constraints_props::m_FromAnims >
