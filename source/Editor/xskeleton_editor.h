@@ -79,7 +79,7 @@ namespace xskeleton_editor
 
         XPROPERTY_DEF
         ( "SkeletonView", view_settings
-        , obj_member<"TestJoints",          &view_settings::m_bTestJoints, member_help<"Test the constraints: click a bone, drag the orange handle - the skin follows and the joints stop at their limits. Off: the pose goes back (limits stay as edited)">>
+        , obj_member<"TestJoints",          &view_settings::m_bTestJoints, member_flags<flags::DONT_SHOW>, member_help<"Test the constraints: click a bone, drag the orange handle - the skin follows and the joints stop at their limits. Off: the pose goes back (limits stay as edited)">>
         , obj_member<"Pose",                &view_settings::m_Pose, member_enum_span<pose_mode_v> >
         , obj_member<"AlwaysShowNames",     &view_settings::m_bAlwaysShowNames >
         , obj_member<"ResizeSkeletonTo1m",  &view_settings::m_bNormalizeSize >
@@ -649,6 +649,8 @@ namespace xskeleton_editor
         xeditor::inspector_panel                                m_IKInspector{ "IK" };
         ik_props                                                m_IK;
         std::vector<std::string>                                m_IKBones;      // the bone names the IK tab's pickers list (hierarchy order)
+        std::vector<std::uint32_t>                              m_IKColors;     // per bone: its limb's colour, the body bone's, grey for the others (R195)
+        std::vector<std::string>                                m_IKRole;       // per bone: what it is to IK (the Bone Hierarchy's IK column)
         std::function<void(xproperty::inspector&, const xproperty::type::object&, void*, std::string_view, const xproperty::any&, bool&)> m_OnIKBone;
         mask_layer_cmd                                          m_AddMaskLayer, m_RemoveMaskLayer, m_RenameMaskLayer;
         match_lod_cmd                                           m_MatchLOD;
@@ -667,6 +669,7 @@ namespace xskeleton_editor
         xeditor::camera_cmds                                    m_CameraCmds;
         view_settings                                           m_Settings;
         xeditor::inspector_panel                                m_SettingsInspector{ "Skeleton View" };
+        xeditor::inspector_panel                                m_TestInspector{ "Test pose" };     // the left panel's Constraints / IK item (R197: debug lives on the left)
         xeditor::inspector_panel                                m_ConstraintsInspector{ "Constraints" };
         xeditor::inspector_panel                                m_SetupInspector{ "Skeleton Template" };
         template_panel                                          m_TemplateUI;
@@ -835,6 +838,7 @@ namespace xskeleton_editor
         {
             m_SettingsInspector.BindObject(*xproperty::getObjectByType<view_settings>(), &m_Settings);
             m_ConstraintsInspector.BindObject(*xproperty::getObjectByType<constraints_props>(), &m_CProps);
+            m_TestInspector.BindObject(*xproperty::getObjectByType<cp_test>(), &m_CProps.m_Test);
             m_IKInspector.BindObject(*xproperty::getObjectByType<ik_props>(), &m_IK);
             m_OnIKBone = [this](xproperty::inspector& I, const xproperty::type::object& O, void* pInstance, std::string_view Path, const xproperty::any& V, bool& bHandled)
             {
@@ -847,7 +851,7 @@ namespace xskeleton_editor
             m_SetupInspector.m_Inspector.m_OnChangeEvent.Register<&session::OnTemplateChange>(*this);
             m_bLastNormalize = m_Settings.m_bNormalizeSize;
 
-            AddPanel("Skeleton View",      dock::left,   [this] { m_SettingsInspector.Show(); });
+            AddPanel("Skeleton View",      dock::left,   [this] { RenderSkeletonView(); });
             if (pDevice) m_CameraToolbar.Init(m_Document.m_Guid.m_Instance.m_Value, 390.0f, 270.0f);      // with the gizmo's tools
             AddPanel("Skeleton Viewport",  dock::center, [this] { RenderViewport(); }, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             AddPanel("Bone Hierarchy",     dock::right,  [this] { RenderHierarchy(); });
@@ -1721,6 +1725,7 @@ namespace xskeleton_editor
                     }
                     ImGui::EndMenu();
                 }
+                if (iBone >= 0 && ImGui::BeginMenu("IK")) { IKBoneMenu(iBone, Pending); ImGui::EndMenu(); }      // (R195: the mapping is edited on the bones)
                 if (ImGui::MenuItem("Match Children's LOD to This Bone")) Pending = std::format("MatchLOD -Bones {}", Targets);
                 if (iLayer >= 0 && ImGui::MenuItem("Match Children's Active Layer Weight to This Bone"))
                     Pending = std::format("SetMaskWeight -Layer {} -Bones {} -Weight {} -Children true", xeditor::Quote(D.m_MaskGroups[iLayer].m_Name), Targets, GetMaskWeight(D, iLayer, Raw));
@@ -1762,9 +1767,21 @@ namespace xskeleton_editor
                     Pending = std::format("SetBone -Bones {} -LOD {}", EditTargets(Skeleton, iBone, Raw), std::max(ParentLOD, Cur));     // a value below the parent's is what the compiler overrides
                 ImGui::PopID();
             }
+            if (m_EditMode == edit_ik_v)
+            {   // IK: what this bone is to IK; a click opens the same IK menu as the right-click (R195)
+                ImGui::TableSetColumnIndex(5);
+                const std::string& Role = iBone >= 0 && iBone < int(m_IKRole.size()) ? m_IKRole[std::size_t(iBone)] : std::string();
+                ImGui::PushID(Raw.c_str());
+                if (!Role.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(m_IKColors[std::size_t(iBone)]));
+                if (ImGui::Selectable(Role.empty() ? "-##ik" : (Role + "##ik").c_str(), false) && iBone >= 0) ImGui::OpenPopup("IKCell");
+                if (!Role.empty()) ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", Role.empty() ? "Not in IK. Click: make it the body bone, a limb's start or end, or a new limb" : "Click to change what this bone is to IK");
+                if (ImGui::BeginPopup("IKCell")) { IKBoneMenu(iBone, Pending); ImGui::EndPopup(); }
+                ImGui::PopID();
+            }
             if (iLayer >= 0)
             {
-                ImGui::TableSetColumnIndex(5);
+                ImGui::TableSetColumnIndex(m_EditMode == edit_ik_v ? 6 : 5);
                 float Weight = GetMaskWeight(D, iLayer, Raw);
                 ImGui::PushID(Raw.c_str());
                 ImGui::SetNextItemWidth(-FLT_MIN);
@@ -1824,9 +1841,11 @@ namespace xskeleton_editor
             m_BoneRows.clear(); m_BoneRowLOD.clear();
             BuildBoneRows(*pSkeleton, Compiled, m_Details.m_RootBone, -1, 0);
             m_BoneTree.Follow(m_BoneRows, m_Selected, m_iHovered);      // a bone hovered or selected in the 3D view is brought into the tree's view
+            UpdateIKMap();
 
             std::string Pending;
-            if (ImGui::BeginTable("##Bones", iLayer >= 0 ? 6 : 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+            const bool bIKCol = m_EditMode == edit_ik_v;      // (R197: the IK mode adds the IK column)
+            if (ImGui::BeginTable("##Bones", 5 + (bIKCol ? 1 : 0) + (iLayer >= 0 ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 34.0f);
@@ -1834,6 +1853,7 @@ namespace xskeleton_editor
                 ImGui::TableSetupColumn("Sock", ImGuiTableColumnFlags_WidthFixed, 34.0f);
                 ImGui::TableSetupColumn("Del",  ImGuiTableColumnFlags_WidthFixed, 34.0f);
                 ImGui::TableSetupColumn("LOD",  ImGuiTableColumnFlags_WidthFixed, 80.0f);
+                if (bIKCol) ImGui::TableSetupColumn("IK", ImGuiTableColumnFlags_WidthFixed, 110.0f);      // what the bone is to IK (R195: the tree carries the mapping)
                 if (iLayer >= 0) ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, 70.0f);
                 ImGui::TableHeadersRow();
                 xskeleton_editor::bone_tree::hooks H;
@@ -1952,15 +1972,12 @@ namespace xskeleton_editor
             }
             else if (!m_BoneTree.m_bTreeHovered) m_iHovered = -1;
 
-            if (m_Settings.m_bTestJoints != m_bJointsMode)      // (the TestJoints tick and Joints mode are one switch: whichever changed wins)
-            {
-                if (m_Settings.m_bTestJoints != m_bTestJointsSeen) { m_bJointsMode = m_Settings.m_bTestJoints; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
-                else m_Settings.m_bTestJoints = m_bJointsMode;
-            }
-            m_bTestJointsSeen = m_Settings.m_bTestJoints;
+            if (m_bJointsMode != (m_EditMode != edit_bones_v)) m_EditMode = m_bJointsMode ? edit_constraints_v : edit_bones_v;      // (JointsView -On from the console: the bar follows)
+            m_Settings.m_bTestJoints = m_bJointsMode;
             auto Style = m_Scene.Style();
             ResolveKinds(*pSkeleton, Desc());      // (each frame: a Kind just set shows without a compile)
             Style.m_Kinds = m_Kinds;
+            if (m_EditMode == edit_ik_v || m_Settings.m_ColorMode == render_color_mode::IK_RENDER) { UpdateIKMap(); Style.m_Colors = m_IKColors; }      // (R197: the IK edit mode shows the limbs - never which tab is showing)
             Style.m_HideKinds = std::uint8_t((m_Settings.m_bHideRig ? 1u << int(resolved_kind::RIG) : 0u) | (m_Settings.m_bHideVirtual ? 1u << int(resolved_kind::VIRTUAL) : 0u));
             const int iLayer = m_Settings.m_ColorMode == render_color_mode::ACTIVE_LAYER_RENDER && !m_Settings.m_ActiveLayer.empty() ? pSkeleton->findMaskGroupIndex(xstrtool::CRC32(m_Settings.m_ActiveLayer)) : -1;
             BuildWedgeGeometry    (*pSkeleton, m_Scaled, m_IsTwist, Style, m_Selected, m_Scene.m_Radius, m_Settings.m_ColorMode, iLayer, m_iHovered, m_Outline);
@@ -2994,7 +3011,7 @@ namespace xskeleton_editor
             using namespace xanimation;
             auto P = [&](const xmath::fvec3& V, ImVec2& O) { return ProjectView(V, Min, Size, O); };
             constexpr float R2D = 57.29578f;
-            auto Text = [&](ImVec2 Pt, ImU32 Col, const std::string& S) { if (!m_CProps.m_bShowLabels) return;  const ImVec2 Sz = ImGui::CalcTextSize(S.c_str()); pDraw->AddRectFilled(ImVec2(Pt.x - 3, Pt.y - 2), ImVec2(Pt.x + Sz.x + 3, Pt.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f); pDraw->AddText(Pt, Col, S.c_str()); };
+            auto Text = [&](ImVec2 Pt, ImU32 Col, const std::string& S) { if (!m_CProps.m_Test.m_bShowLabels) return;  const ImVec2 Sz = ImGui::CalcTextSize(S.c_str()); pDraw->AddRectFilled(ImVec2(Pt.x - 3, Pt.y - 2), ImVec2(Pt.x + Sz.x + 3, Pt.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f); pDraw->AddText(Pt, Col, S.c_str()); };
             // the relaxed pose: a solid cyan arrow (where the bone returns when nothing acts on it: L.m_Relaxed, world = Ap J X) with a flat
             // paddle for a head - the paddle's face shows the relaxed twist (roll), which a plain line cannot
             {
@@ -3072,7 +3089,7 @@ namespace xskeleton_editor
                 pDraw->AddRectFilled(ImVec2(P.x - 3, P.y - 2), ImVec2(P.x + Sz.x + 3, P.y + Sz.y + 2), IM_COL32(20, 20, 20, 190), 3.0f);
                 pDraw->AddText(P, Col, S.c_str());
             };
-            const auto Status = std::format("Constraints - limits {} - {}", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
+            const auto Status = std::format("{} - limits {} - {}", m_EditMode == edit_ik_v ? "IK" : "Constraints", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
                                            , m_bJInclude ? "INCLUDE THIS POSE: pull the chain; only this joint's limit is lifted (Include / Cancel in the panel)"
                                            : m_bTestPose ? "preview pose, not saved (Reset test pose in the Constraints panel)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
             Text(ImVec2(Min.x + 8, Min.y + 8), IM_COL32(255, 230, 150, 255), Status);
@@ -3101,7 +3118,7 @@ namespace xskeleton_editor
                     const auto& L = m_JointRes.m_Limits[j];
                     const auto  Ev = Evaluate(L, LocalOf(j), 2e-3f);
                     DrawLimitShape(pDraw, Min, Size, JointCtx(j, L, LocalOf(j)), L, Ev, IM_COL32(150, 170, 200, 170), 1.0f, !Reviewed(j), false);
-                    if (const auto Tag = JointTag(j, Ev); !Tag.empty() && m_CProps.m_bShowLabels) { ImVec2 S; if (ProjectView(m_Scaled[j].m_Position, Min, Size, S)) Text(ImVec2(S.x + 6, S.y - 16), IM_COL32(255, 220, 120, 255), Tag); }
+                    if (const auto Tag = JointTag(j, Ev); !Tag.empty() && m_CProps.m_Test.m_bShowLabels) { ImVec2 S; if (ProjectView(m_Scaled[j].m_Position, Min, Size, S)) Text(ImVec2(S.x + 6, S.y - 16), IM_COL32(255, 220, 120, 255), Tag); }
                     ++nDrawn;
                 }
             }
@@ -3149,7 +3166,7 @@ namespace xskeleton_editor
                 if (MirrorPreview(b, L, Dst, M) && Dst >= 0 && Dst < int(m_Scaled.size()))
                 {
                     DrawLimitShape(pDraw, Min, Size, JointCtx(Dst, M, LocalOf(Dst)), M, Evaluate(M, LocalOf(Dst), 2e-3f), IM_COL32(220, 160, 255, 200), 1.5f, true, false);
-                    ImVec2 S; if (m_CProps.m_bShowLabels && ProjectView(m_Scaled[Dst].m_Position, Min, Size, S)) Text(ImVec2(S.x + 8, S.y + 8), IM_COL32(220, 180, 255, 255), std::format("{} (mirrored)", m_JNames[Dst]));
+                    ImVec2 S; if (m_CProps.m_Test.m_bShowLabels && ProjectView(m_Scaled[Dst].m_Position, Min, Size, S)) Text(ImVec2(S.x + 8, S.y + 8), IM_COL32(220, 180, 255, 255), std::format("{} (mirrored)", m_JNames[Dst]));
                 }
             }
 
@@ -3159,7 +3176,7 @@ namespace xskeleton_editor
                 ImVec2 a, e; if (ProjectView(K.P0, Min, Size, a) && ProjectView(K.P0 + Now * K.Len, Min, Size, e))
                 {
                     pDraw->AddLine(a, e, Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 80, 60, 255), 2.5f);
-                    if (m_CProps.m_bShowLabels) Text(ImVec2(e.x + 6, e.y - 7), Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 120, 100, 255), Eval.m_bInside ? "Bone now" : "Bone now - outside its limit");
+                    if (m_CProps.m_Test.m_bShowLabels) Text(ImVec2(e.x + 6, e.y - 7), Eval.m_bInside ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 120, 100, 255), Eval.m_bInside ? "Bone now" : "Bone now - outside its limit");
                 }
             }
             DrawRelaxedAndTwist(pDraw, Min, Size, K, L);      // (step 2 of the joint limit controls design: the relaxed pose seen, the twist readable)
@@ -3241,7 +3258,7 @@ namespace xskeleton_editor
                     default:
                         Diamond(R * 1.3f); break;       // (the relaxed arrow is named at its head already)
                     }
-                    if (pWord && !bHot && m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(S.x + 9, S.y + 4), Col, pWord);
+                    if (pWord && !bHot && m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(S.x + 9, S.y + 4), Col, pWord);
                     if (bHot && m_JDrag < 0) Text(ImVec2(S.x + 10, S.y - 18), IM_COL32(255, 255, 255, 255), std::format("{}{}", JHName(k), k <= JH_RZ_N ? " (Shift: both)" : ""));
                 }
 
@@ -3289,7 +3306,7 @@ namespace xskeleton_editor
                     if (m_bJInclude && m_bJIncludeValid && m_JIncludeBone == b)
                         Txt += std::format("\nInclude: {}{}", xskeleton_joints::Describe(m_JIncludeProposal)
                                           , m_JIncludeRep.m_nOffModel ? "\nthis pose needs another axis: 'Make it a ball' in the panel" : "");
-                    if (m_CProps.m_bShowLabels) Text(ImVec2(S.x + 10, S.y + 10), IM_COL32(255, 255, 255, 240), Txt);
+                    if (m_CProps.m_Test.m_bShowLabels) Text(ImVec2(S.x + 10, S.y + 10), IM_COL32(255, 255, 255, 240), Txt);
                 }
             }
 
@@ -3311,7 +3328,7 @@ namespace xskeleton_editor
             handles::Draw(*pDraw, Hs, handles::kind::pull, m_bPullHover, m_bPulling);       // the same handle as the animation editor's Pose tool
             pDraw->AddCircle(Hs, 15.0f, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Hs, 15.0f, IM_COL32(255, 150, 40, 255), 0, 3.0f);      // (a ring around it: easy to find - Tomas 2026-11-28)
             for (int q = 0; q < 4; ++q) { const float a = q * 1.5707963f; const ImVec2 D(std::cos(a), std::sin(a)); pDraw->AddLine(ImVec2(Hs.x + D.x * 18, Hs.y + D.y * 18), ImVec2(Hs.x + D.x * 25, Hs.y + D.y * 25), IM_COL32(255, 150, 40, 255), 3.0f); }
-            if (m_CProps.m_bShowLabels) { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 42, Hs.y - 16), IM_COL32(255, 170, 60, 255), pT); }
+            if (m_CProps.m_Test.m_bShowLabels) { const char* pT = "pull"; pDraw->AddText(ImVec2(Hs.x + 42, Hs.y - 16), IM_COL32(255, 170, 60, 255), pT); }
 
             // the twist ring around the pull handle (magenta): drag it round to twist the hand about the limb; double-click: no twist
             {
@@ -3327,7 +3344,7 @@ namespace xskeleton_editor
                 const float A = -1.5707963f + m_PullTwist * Facing;       // the knob: the twist asked for (0 at the top)
                 const ImVec2 Kn(Hs.x + std::cos(A) * TR, Hs.y + std::sin(A) * TR);
                 pDraw->AddCircleFilled(Kn, bHot ? 7.0f : 5.5f, Mg); pDraw->AddCircle(Kn, bHot ? 7.0f : 5.5f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
-                if (m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(Hs.x + 42, Hs.y + 2), Mg, std::abs(m_PullTwist) > 1e-4f ? std::format("twist {:.0f} deg", m_PullTwist * 57.29578f).c_str() : "twist");
+                if (m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(Hs.x + 42, Hs.y + 2), Mg, std::abs(m_PullTwist) > 1e-4f ? std::format("twist {:.0f} deg", m_PullTwist * 57.29578f).c_str() : "twist");
                 if (m_bTwistHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag round: twist the hand about the limb\ndouble-click: no twist");
                 if (m_bTwistHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bPullHeld) { m_PullTwist = 0; m_bTwisting = false; SolvePull(Scale); }
                 if (m_bTwisting)
@@ -3351,7 +3368,7 @@ namespace xskeleton_editor
                 const ImU32 Rd = IM_COL32(255, 70, 70, 255);
                 pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(20, 20, 20, 255), 4.0f); pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(230, 230, 230, 255), 2.0f);
                 pDraw->AddCircleFilled(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, Rd); pDraw->AddCircle(ImVec2(Ps.x + 9, Ps.y - 17), 6.0f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
-                if (m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
+                if (m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(Ps.x + 18, Ps.y - 24), Rd, (Pn.m_Mode == 1 ? "pin (position)" : Pn.m_Mode == 2 ? "pin (rotation)" : "pin"));
             }
 
             // the elbow/knee handle (lime): the pulled bone's joint - drag it and the limb swings about its line, the hand held; double-click: no swivel
@@ -3368,7 +3385,7 @@ namespace xskeleton_editor
                     pDraw->AddCircle(Es, R, IM_COL32(0, 0, 0, 170), 0, 5.0f); pDraw->AddCircle(Es, R, Lm, 0, 2.5f);
                     for (const float s : { -1.0f, 1.0f })      // two small arcs: it swings
                         pDraw->PathArcTo(Es, R + 5, s > 0 ? 0.3f : 3.44f, s > 0 ? 1.3f : 4.44f, 8), pDraw->PathStroke(Lm, 0, 2.0f);
-                    if (m_CProps.m_bShowLabels) pDraw->AddText(ImVec2(Es.x + R + 6, Es.y - 7), Lm, "swivel");
+                    if (m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(Es.x + R + 6, Es.y - 7), Lm, "swivel");
                     if (m_bSwivelHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag: swing the elbow/knee about the limb, the hand held\ndouble-click: no swivel");
                     if (m_bSwivelHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bSwivel) { m_bSwivel = m_bSwiveling = false; SolvePull(Scale); }
                     ImVec2 Gs;
@@ -3505,6 +3522,43 @@ namespace xskeleton_editor
         // The Constraints panel through the shared inspector (properties, the editor's theme): Sync fills m_CProps, the inspector draws it,
         // Apply turns what changed and the buttons pressed into the same commands as before..
         //----------------------------------------------------------------------------------------
+        //----------------------------------------------------------------------------------------
+        // Edit modes (R197, Tomas 2026-11-30): Bones / Constraints / IK on the bar under the toolbar. The mode, never a visible tab, decides what the
+        // view draws (Constraints: the limits and the pull; IK: the limbs coloured and the pull) and what the left panel adds (the test pose).
+        //----------------------------------------------------------------------------------------
+        static constexpr int edit_bones_v = 0, edit_constraints_v = 1, edit_ik_v = 2;
+        static constexpr std::array<const char*, 3> edit_modes_v{ "Bones", "Constraints", "IK" };
+        static constexpr std::array<const char*, 3> edit_help_v{ "The bones themselves: names, kinds, sockets, LOD, layers (the Bone Hierarchy and Description)"
+                                                               , "The joint limits: the selected bone's limit drawn on it (drag its handles); pull a bone to test them (the test pose, left)"
+                                                               , "The IK limbs: each limb coloured in the view and named in the Bone Hierarchy's IK column (right-click a bone: IK); pull a bone to see them work (the test pose, left)" };
+        std::span<const char* const> EditModes()    const noexcept override { return edit_modes_v; }
+        std::span<const char* const> EditModeHelp() const noexcept override { return edit_help_v; }
+        void OnEditMode(int, int To) noexcept override
+        {
+            const bool bJoints = To != edit_bones_v;
+            if (bJoints != m_bJointsMode) { m_bJointsMode = bJoints; if (bJoints) EnterJoints(); else LeaveJoints(); }
+        }
+        void EditModeTools() noexcept override
+        {
+            if (m_EditMode == edit_bones_v) { ImGui::TextDisabled("pick Constraints or IK to pose the skeleton"); return; }
+            bool bFeet = FeetPlanted();
+            if (ImGui::Checkbox("Feet planted", &bFeet)) m_JointMsg = SetPlantFeet(bFeet);
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("A pull moves the whole body: the Plant limbs stay where they are, the body bone moves");
+            ImGui::SameLine(0, 10);
+            if (ImGui::Button("Reset pose")) m_CProps.m_Test.m_bReset = true;
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("The test pose goes back to rest (nothing of it is saved)");
+            ImGui::SameLine(0, 10);
+            ImGui::TextDisabled("drag the orange handle to pull a bone");
+        }
+        void RenderSkeletonView() noexcept
+        {
+            m_SettingsInspector.Show();
+            if (m_EditMode == edit_bones_v || !UpdateJoints()) return;
+            SyncTest(m_CProps.m_Test);
+            m_TestInspector.Show();
+            ApplyTest(m_CProps.m_Test);
+        }
+
         // The test pose's properties (pull, feet planted, pins), shared by the Constraints and IK tabs (R194 sibling parity): one state, two views
         void SyncTest(cp_test& T) noexcept
         {
@@ -3541,9 +3595,10 @@ namespace xskeleton_editor
             }
             return T;
         }
-        std::string SetLimbs(xskeleton_desc::limb_setup S, const std::string& Body, const std::vector<xskeleton_desc::limb>& L, const std::string& From) noexcept
+        std::string SetLimbs(xskeleton_desc::limb_setup S, const std::string& Body, const std::vector<xskeleton_desc::limb>& L, const std::string& From) noexcept { return m_Undo.Execute(SetLimbsCmd(S, Body, L, From)); }
+        static std::string SetLimbsCmd(xskeleton_desc::limb_setup S, const std::string& Body, const std::vector<xskeleton_desc::limb>& L, const std::string& From) noexcept
         {
-            return m_Undo.Execute(std::format("SetLimbs -Setup {} -Body {} -Limbs {} -From {}", S == xskeleton_desc::limb_setup::CUSTOM ? "Custom" : "Auto", xeditor::Quote(Body), xeditor::Quote(LimbsText(L)), xeditor::Quote(From)));
+            return (std::format("SetLimbs -Setup {} -Body {} -Limbs {} -From {}", S == xskeleton_desc::limb_setup::CUSTOM ? "Custom" : "Auto", xeditor::Quote(Body), xeditor::Quote(LimbsText(L)), xeditor::Quote(From)));
         }
         // What Try your best gives (R192): a humanoid by its names gets xLION IK for Humans, any other body the guess (its legs as Plant)
         struct limb_guess { std::string m_Body, m_From, m_Say; std::vector<xskeleton_desc::limb> m_Limbs; bool m_bOK = false; };
@@ -3581,6 +3636,112 @@ namespace xskeleton_editor
             if (!G.m_bOK) return "LimbsTryYourBest: compile the skeleton first";
             if (auto Err = SetLimbs(xskeleton_desc::limb_setup::CUSTOM, G.m_Body, G.m_Limbs, G.m_From); !Err.empty()) return Err;
             return G.m_Say;
+        }
+
+        // What the editor shows as the limbs now: Custom, the rows; Auto, the guess the compiler makes
+        void ShownLimbs(std::string& Body, std::vector<xskeleton_desc::limb>& Shown) noexcept
+        {
+            auto* pD = Desc(); Body.clear(); Shown.clear();
+            if (!pD) return;
+            Body = pD->m_BodyBone; Shown = pD->m_Limbs;
+            if (pD->m_LimbSetup == xskeleton_desc::limb_setup::CUSTOM) return;
+            std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
+            if (!JointRig(Nm, Pa, Rp)) return;
+            std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
+            const auto R = xskeleton_joints::ResolveBodyRig(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
+            Shown.clear(); Body = R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string();
+            for (const auto& L : R.m_Legs) Shown.push_back({ .m_Name = std::format("Leg {}", Shown.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
+        }
+
+        // Per bone: what it is to IK and its colour (the Bone Hierarchy's IK column, the view's IK colours) - R195
+        static std::uint32_t LimbColor(std::size_t i) noexcept
+        {
+            static constexpr std::uint32_t P[] = { IM_COL32(80, 200, 255, 255), IM_COL32(255, 150, 60, 255), IM_COL32(120, 230, 120, 255), IM_COL32(240, 110, 200, 255)
+                                                 , IM_COL32(250, 220, 80, 255), IM_COL32(170, 140, 255, 255), IM_COL32(90, 230, 210, 255), IM_COL32(255, 110, 110, 255) };
+            return P[i % std::size(P)];
+        }
+        void UpdateIKMap() noexcept
+        {
+            std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
+            if (!JointRig(Nm, Pa, Rp)) { m_IKColors.clear(); m_IKRole.clear(); return; }
+            std::string Body; std::vector<xskeleton_desc::limb> Shown; ShownLimbs(Body, Shown);
+            m_IKColors.assign(Nm.size(), IM_COL32(95, 95, 95, 255)); m_IKRole.assign(Nm.size(), std::string());
+            const auto Idx = [&](const std::string& N) { for (std::size_t i = 0; i < Nm.size(); ++i) if (Nm[i] == N) return int(i); return -1; };
+            const auto Add = [&](int b, const std::string& What, std::uint32_t Col) { if (b < 0) return; auto& R = m_IKRole[std::size_t(b)]; R += (R.empty() ? "" : ", ") + What; m_IKColors[std::size_t(b)] = Col; };
+            for (std::size_t l = 0; l < Shown.size(); ++l)
+            {
+                const auto& L = Shown[l]; const int s = Idx(L.m_Start), e = Idx(L.m_End); const auto Col = LimbColor(l);
+                std::vector<int> C; for (int b = e; b >= 0; b = Pa[std::size_t(b)]) { C.push_back(b); if (b == s) break; }
+                if (s >= 0 && e >= 0 && C.back() == s) for (std::size_t k = 1; k + 1 < C.size(); ++k) Add(C[k], L.m_Name, Col);
+                Add(s, L.m_Name + ": start", Col);
+                Add(e, L.m_Name + (L.m_Use == xskeleton_desc::limb_use::PLANT ? ": end (plant)" : L.m_Use == xskeleton_desc::limb_use::REACH ? ": end (reach)" : ": end"), Col);
+            }
+            Add(Idx(Body), "body", IM_COL32(255, 255, 255, 255));
+        }
+
+        // The IK menu of a bone (its right-click IK submenu and its IK cell in the Bone Hierarchy): one SetLimbs command, run after the table
+        void IKBoneMenu(int iBone, std::string& Pending) noexcept
+        {
+            std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
+            auto* pD = Desc();
+            if (!pD || !JointRig(Nm, Pa, Rp) || iBone < 0 || iBone >= int(Nm.size())) { ImGui::TextDisabled("compile the skeleton first"); return; }
+            std::string Body; std::vector<xskeleton_desc::limb> L; ShownLimbs(Body, L);
+            const std::string& N = Nm[std::size_t(iBone)];
+            const auto& F = pD->m_LimbsFrom;
+            const std::string From = pD->m_LimbSetup != xskeleton_desc::limb_setup::CUSTOM ? std::string("modified from the Auto guess") : F.empty() || F.starts_with("modified from ") ? F : "modified from " + F;
+            const auto Set = [&](const std::string& B, const std::vector<xskeleton_desc::limb>& V) { Pending = SetLimbsCmd(xskeleton_desc::limb_setup::CUSTOM, B, V, From); };
+            const auto Under = [&](int Top, int b) { for (; b >= 0; b = Pa[std::size_t(b)]) if (b == Top) return true; return false; };
+            const auto NewName = [&] { return std::format("Limb {}", L.size() + 1); };
+            if (ImGui::MenuItem("Body bone", nullptr, Body == N)) Set(N, L);
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("The bone that moves when the feet stay planted (usually the hips)");
+            if (ImGui::BeginMenu("Start of"))
+            {
+                for (std::size_t i = 0; i < L.size(); ++i) if (ImGui::MenuItem(L[i].m_Name.c_str(), nullptr, L[i].m_Start == N)) { auto V = L; V[i].m_Start = N; Set(Body, V); }
+                if (ImGui::MenuItem("New limb")) { auto V = L; V.push_back({ .m_Name = NewName(), .m_Start = N }); Set(Body, V); }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("End of"))
+            {
+                for (std::size_t i = 0; i < L.size(); ++i) if (ImGui::MenuItem(L[i].m_Name.c_str(), nullptr, L[i].m_End == N)) { auto V = L; V[i].m_End = N; Set(Body, V); }
+                if (ImGui::MenuItem("New limb")) { auto V = L; V.push_back({ .m_Name = NewName(), .m_End = N }); Set(Body, V); }
+                ImGui::EndMenu();
+            }
+            {   // New limb from the selected bones (UE's "new chain from the selected bones"): the top one is the start, the deepest the end
+                int Top = -1, Deep = -1;
+                for (const int b : m_Selected) if (b >= 0 && b < int(Nm.size()) && std::all_of(m_Selected.begin(), m_Selected.end(), [&](int o) { return Under(b, o); })) Top = b;
+                for (const int b : m_Selected) if (b >= 0 && b < int(Nm.size()) && std::all_of(m_Selected.begin(), m_Selected.end(), [&](int o) { return Under(o, b); })) Deep = b;
+                const bool bOK = m_Selected.size() >= 2 && Top >= 0 && Deep >= 0 && Top != Deep;
+                if (ImGui::MenuItem("New limb from the selected bones", nullptr, false, bOK)) { auto V = L; V.push_back({ .m_Name = NewName(), .m_Start = Nm[std::size_t(Top)], .m_End = Nm[std::size_t(Deep)] }); Set(Body, V); }
+                if (!bOK && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("Select two or more bones of one chain (Ctrl+click in the tree or the view): the top one becomes the start, the deepest the end");
+            }
+            for (std::size_t i = 0; i < L.size(); ++i)
+            {   // Mirror limb (UE's Mirror Chain): the limb this bone is in, on the other side
+                const int s = [&] { for (std::size_t k = 0; k < Nm.size(); ++k) if (Nm[k] == L[i].m_Start) return int(k); return -1; }();
+                const int e = [&] { for (std::size_t k = 0; k < Nm.size(); ++k) if (Nm[k] == L[i].m_End) return int(k); return -1; }();
+                if (s < 0 || e < 0 || !Under(s, iBone) || !Under(iBone, e)) continue;
+                std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
+                const int ms = xanimation::FindMirrorBone(Vw, s), me = xanimation::FindMirrorBone(Vw, e);
+                const bool bThere = ms >= 0 && me >= 0 && std::any_of(L.begin(), L.end(), [&](const auto& O) { return O.m_Start == Nm[std::size_t(ms)] && O.m_End == Nm[std::size_t(me)]; });
+                const bool bOK = ms >= 0 && me >= 0 && ms != s && !bThere;
+                std::string Name = L[i].m_Name;
+                if (const auto p = Name.find("Left"); p != std::string::npos) Name.replace(p, 4, "Right"); else if (const auto q = Name.find("Right"); q != std::string::npos) Name.replace(q, 5, "Left"); else Name += " (mirror)";
+                if (ImGui::MenuItem(std::format("Mirror {} to the other side", L[i].m_Name).c_str(), nullptr, false, bOK)) { auto V = L; V.push_back({ .m_Name = Name, .m_Start = Nm[std::size_t(ms)], .m_End = Nm[std::size_t(me)], .m_Use = L[i].m_Use }); Set(Body, V); }
+                if (!bOK && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("%s", bThere ? "the other side already has it" : "no bone on the other side matches by name");
+            }
+            for (std::size_t i = 0; i < L.size(); ++i)
+            {   // Select its bones (Tomas: "Select its bones should be in the pull down menu of the IK in the hierarchy")
+                int s0 = -1, e0 = -1; for (std::size_t k = 0; k < Nm.size(); ++k) { if (Nm[k] == L[i].m_Start) s0 = int(k); if (Nm[k] == L[i].m_End) e0 = int(k); }
+                if (s0 < 0 || e0 < 0 || !Under(s0, iBone) || !Under(iBone, e0)) continue;
+                if (ImGui::MenuItem(std::format("Select the bones of {}", L[i].m_Name).c_str())) { std::set<int> B; for (int b = e0; b >= 0; b = Pa[std::size_t(b)]) { B.insert(b); if (b == s0) break; } m_Selected = std::move(B); }
+            }
+            ImGui::Separator();
+            const bool bIn = Body == N || std::any_of(L.begin(), L.end(), [&](const auto& O) { return O.m_Start == N || O.m_End == N; });
+            if (ImGui::MenuItem("Not in IK", nullptr, false, bIn))
+            {
+                std::vector<xskeleton_desc::limb> V; for (const auto& O : L) if (O.m_Start != N && O.m_End != N) V.push_back(O);
+                Set(Body == N ? std::string() : Body, V);
+            }
+            if (!bIn && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("This bone starts or ends no limb and is not the body bone");
         }
 
         // The IK tab: one row per limb (R194: picked bones, the whole chain, guess vs yours, what uses it, reset to the guess), Try your best
@@ -3626,6 +3787,7 @@ namespace xskeleton_editor
                 if (s < 0 || e < 0) R.m_Chain = std::format("'{}' is not a bone here", s < 0 ? L.m_Start : L.m_End);
                 else if (C.back() != s) R.m_Chain = std::format("{} is not under {}", L.m_End, L.m_Start);
                 else { R.m_Chain.clear(); for (auto It = C.rbegin(); It != C.rend(); ++It) R.m_Chain += (R.m_Chain.empty() ? "" : " > ") + Nm[std::size_t(*It)]; }
+                R.m_Bones = (s >= 0 && e >= 0 && C.back() == s) ? C : std::vector<int>{};
                 // the guess / the preset, or yours
                 const auto* pG = GuessRow(L, i);
                 const bool bSame = pG && pG->m_Start == L.m_Start && pG->m_End == L.m_End && pG->m_Use == L.m_Use;
@@ -3646,16 +3808,10 @@ namespace xskeleton_editor
             const bool bSameAsGuess = Guess.m_bOK && !bAuto && Body == Guess.m_Body && LimbsText(Shown) == LimbsText(Guess.m_Limbs);
             m_IK.m_bTryOK = Guess.m_bOK && !bSameAsGuess;
             m_IK.m_TryLabel = !Guess.m_bOK ? "Try your best (compile the skeleton first)" : bSameAsGuess ? "Try your best (nothing to change: the rows are its result)" : "Try your best";
-            // the test pose: the Constraints tab's (one state, one switch)
-            m_IK.m_bPose = m_bJointsMode;
-            const bool bJoints = UpdateJoints();
-            if (bJoints) SyncTest(m_IK.m_Test);
 
             m_IKInspector.Show();
 
 
-            if (m_IK.m_bPose != m_bJointsMode) { m_bJointsMode = m_IK.m_bPose; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
-            if (bJoints) ApplyTest(m_IK.m_Test);
             if (std::exchange(m_IK.m_bTry, false)) { (void)TryYourBestLimbs(); return; }
             const auto From = [&] { const auto& F = pD->m_LimbsFrom; return bAuto ? std::string("modified from the Auto guess") : F.empty() || F.starts_with("modified from ") ? F : "modified from " + F; };
             std::vector<xskeleton_desc::limb> L; L.reserve(m_IK.m_Limbs.size());
@@ -3665,6 +3821,7 @@ namespace xskeleton_editor
                 auto& R = m_IK.m_Limbs[i];
                 xskeleton_desc::limb E{ .m_Name = R.m_Name, .m_Start = R.m_Start, .m_End = R.m_End, .m_Use = R.m_Use };
                 if (std::exchange(R.m_bReset, false)) if (const auto* pG = GuessRow(E, i)) { E = *pG; bReset = true; }
+                if (std::exchange(R.m_bSelect, false) && !R.m_Bones.empty()) m_Selected = std::set<int>(R.m_Bones.begin(), R.m_Bones.end());      // (the tree and the view follow)
                 L.push_back(std::move(E));
             }
             if (m_IK.m_Setup != pD->m_LimbSetup)
@@ -3679,7 +3836,7 @@ namespace xskeleton_editor
             m_ConstraintsInspector.Show();
             m_bCPCommitted = !ImGui::IsAnyItemActive();      // (an edit is applied when it ends - a drag is not an undo step per frame)
             ApplyConstraints();
-            m_Scene.m_State.m_bHideLabel = !m_CProps.m_bShowLabels;      // (the camera globe's distance words follow Show labels too)
+            m_Scene.m_State.m_bHideLabel = !m_CProps.m_Test.m_bShowLabels;      // (the camera globe's distance words follow Show labels too)
         }
 
         void SyncConstraints() noexcept
@@ -3700,7 +3857,6 @@ namespace xskeleton_editor
                 C.m_Attention.resize(Att.size());
                 for (std::size_t i = 0; i < Att.size(); ++i) { auto& R = C.m_Attention[i]; R.m_Label = m_JNames[Att[i].m_Bone]; R.m_Detail = Att[i].m_Why; R.m_Bone = Att[i].m_Bone; R.m_bHasB = Att[i].m_bFrame; }
             }
-            SyncTest(C.m_Test);
             // the saved test poses (re-run when the limits changed)
             if (!pDesc->m_PoseChecks.empty() && (m_bChecksStale || m_CheckJointState != xskeleton_joints::JointState(*pDesc))) RunChecks();
             {
@@ -3769,7 +3925,6 @@ namespace xskeleton_editor
                 if (std::exchange(R.m_bA, false)) m_Selected = { R.m_Bone };
                 if (std::exchange(R.m_bB, false)) { const auto& Fq = m_JointRes.m_Limits[R.m_Bone].m_Frame; m_JointMsg = JointCommand(std::format("JointSet -Bone {} -Frame \"{} {} {} {}\"", xeditor::Quote(m_JNames[R.m_Bone]), Fq.m_X, Fq.m_Y, Fq.m_Z, Fq.m_W)); }
             }
-            ApplyTest(C.m_Test);
             // the saved test poses
             if (std::exchange(C.m_Poses.m_bSave, false)) m_JointMsg = SaveCheck("");
             for (auto& R : C.m_Poses.m_Rows)

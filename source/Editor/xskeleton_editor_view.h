@@ -49,13 +49,14 @@ namespace xskeleton_editor
     // What determines each bone's viewport/label color - a single choice rather than two
     // independent booleans, since NORMAL/LOD/mask-weight coloring are mutually exclusive by nature
     // (a bone only has one outline color on screen at a time).
-    enum class render_color_mode : std::uint8_t { NORMAL_RENDER, LOD_RENDER, ACTIVE_LAYER_RENDER, EXPOSE_RENDER, KIND_RENDER };
+    enum class render_color_mode : std::uint8_t { NORMAL_RENDER, LOD_RENDER, ACTIVE_LAYER_RENDER, EXPOSE_RENDER, KIND_RENDER, IK_RENDER };
     static constexpr auto render_color_mode_v = std::array
     { xproperty::settings::enum_item("Kind",         render_color_mode::KIND_RENDER)
     , xproperty::settings::enum_item("Normal",       render_color_mode::NORMAL_RENDER)
     , xproperty::settings::enum_item("LOD",          render_color_mode::LOD_RENDER)
     , xproperty::settings::enum_item("Active Layer", render_color_mode::ACTIVE_LAYER_RENDER)
     , xproperty::settings::enum_item("Exposed",      render_color_mode::EXPOSE_RENDER)
+    , xproperty::settings::enum_item("IK limbs",     render_color_mode::IK_RENDER)          // (also while the IK tab is open, R195)
     };
 
     // What a bone is, as the editor resolved it (R170): the user's Kind, else worked out. SKINNED: has vertices, but whether it is animated
@@ -208,6 +209,7 @@ namespace xskeleton_editor
         std::uint32_t   m_RootColor         = IM_COL32(255, 220, 40, 255); // yellow - the root sphere's own color, unconditional on virtual/normal
         float           m_HoverBoost        = 2.5f; // multiplicative RGB brighten for whichever bone the mouse is over, regardless of selection/LOD/type color - a no-op for a channel already at 255 (e.g. plain white), which is why the fill ALSO goes fully opaque on hover (see BuildWedgeFillGeometry's TintAt)
         std::span<const std::uint8_t> m_Kinds{};        // per bone, resolved_kind (empty: not known)
+        std::span<const std::uint32_t> m_Colors{};      // per bone, a colour that wins over the mode (0: none) - the IK limbs (R195)
         std::uint8_t    m_HideKinds         = 0;        // bit per resolved_kind: those bones are not drawn
         bool Hidden(int iBone) const noexcept { return iBone >= 0 && iBone < int(m_Kinds.size()) && (m_HideKinds >> m_Kinds[std::size_t(iBone)]) & 1; }
         bool IsRig(int iBone) const noexcept { return iBone >= 0 && iBone < int(m_Kinds.size()) && m_Kinds[std::size_t(iBone)] == 3; }     // (resolved_kind::RIG)
@@ -331,8 +333,9 @@ namespace xskeleton_editor
     // coloring (in that priority order, though in practice the caller only ever has one active at a
     // time - see render_color_mode) wins over the caller's own type-based default
     // (virtual/twist/normal/root).
-    inline std::uint32_t ResolveBoneColor(const xskeleton::skeleton& Skeleton, int iBone, render_color_mode Mode, int MaskGroupIdx, std::uint32_t DefaultColor, std::span<const std::uint8_t> Kinds = {})
+    inline std::uint32_t ResolveBoneColor(const xskeleton::skeleton& Skeleton, int iBone, render_color_mode Mode, int MaskGroupIdx, std::uint32_t DefaultColor, std::span<const std::uint8_t> Kinds = {}, std::span<const std::uint32_t> Colors = {})
     {
+        if (iBone >= 0 && iBone < int(Colors.size()) && Colors[std::size_t(iBone)]) return Colors[std::size_t(iBone)];
         if (MaskGroupIdx >= 0)                            return MaskWeightColor(GetBoneMaskWeight(Skeleton, MaskGroupIdx, iBone));
         if (Mode == render_color_mode::KIND_RENDER && iBone >= 0 && iBone < int(Kinds.size())) return KindColor(resolved_kind(Kinds[std::size_t(iBone)]));
         if (Mode == render_color_mode::EXPOSE_RENDER)
@@ -492,7 +495,7 @@ namespace xskeleton_editor
             {
                 if (Style.Hidden(iParent)) continue;
                 const bool bSel = SelectedBones.count(iParent) != 0, bHov = iParent == HoveredBone;
-                EmitEdge(Verts, A, B, !bSel, Style, bSel, bHov, ResolveBoneColor(Skeleton, iParent, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds), 24);     // (dashes a quarter the size: Tomas 2026-11-27)
+                EmitEdge(Verts, A, B, !bSel, Style, bSel, bHov, ResolveBoneColor(Skeleton, iParent, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds, Style.m_Colors), 24);     // (dashes a quarter the size: Tomas 2026-11-27)
                 continue;
             }
 
@@ -509,7 +512,7 @@ namespace xskeleton_editor
             const bool          bTwist     = i < int(IsTwistBone.size()) && IsTwistBone[i];
             const bool          bDashed    = (bVirtual || bTwist) && !bSelected;
             const std::uint32_t BaseColor  = ResolveBoneColor(Skeleton, i, Mode, MaskGroupIdx
-                                            , bVirtual ? Style.m_VirtualColor : bTwist ? Style.m_TwistColor : Style.m_NormalColor, Style.m_Kinds);
+                                            , bVirtual ? Style.m_VirtualColor : bTwist ? Style.m_TwistColor : Style.m_NormalColor, Style.m_Kinds, Style.m_Colors);
             // See m_VirtualLineBoost's own comment - virtual bones have no fill to lean on, so their
             // outline needs a permanent brightness boost or they read as dim/muddy at rest.
             const std::uint32_t OutlineColor = bVirtual ? ScaleColorRGB(BaseColor, Style.m_VirtualLineBoost) : BaseColor;
@@ -566,7 +569,7 @@ namespace xskeleton_editor
             sphere_frame Frame;
             if (!ComputeOrthoFrame(World[i].m_Right, World[i].m_Up, Frame)) continue;
 
-            const std::uint32_t RootColor = ResolveBoneColor(Skeleton, i, Mode, MaskGroupIdx, Style.m_RootColor, Style.m_Kinds);
+            const std::uint32_t RootColor = ResolveBoneColor(Skeleton, i, Mode, MaskGroupIdx, Style.m_RootColor, Style.m_Kinds, Style.m_Colors);
             BuildRootSphereWireframe(World[i].m_Position, Frame, RootSphereRadius(Skeleton, World, i, OverallRadius), bSelected, bHovered, Style, RootColor, Verts);
         }
     }
@@ -690,7 +693,7 @@ namespace xskeleton_editor
                 if (!ComputeOrthoFrame(World[E.m_iBone].m_Right, World[E.m_iBone].m_Up, Frame)) continue;
 
                 const float ThisAlpha = FillAlphaScale;
-                const std::uint32_t RootBaseColor = ResolveBoneColor(Skeleton, E.m_iBone, Mode, MaskGroupIdx, Style.m_RootColor, Style.m_Kinds);
+                const std::uint32_t RootBaseColor = ResolveBoneColor(Skeleton, E.m_iBone, Mode, MaskGroupIdx, Style.m_RootColor, Style.m_Kinds, Style.m_Colors);
                 const auto  TintAt    = [&](const xmath::fvec3& P) -> std::uint32_t
                 {
                     const std::uint32_t C = VertexColor(Style, P, bSelected, bHovered, RootBaseColor);
@@ -737,7 +740,7 @@ namespace xskeleton_editor
             if (!ComputeWedgeShape(A, B, World[E.m_iBone].m_Right, World[E.m_iBone].m_Up, Shape, JointMarkerRadius(OverallRadius) * 2.0f)) continue;
 
             const float ThisAlpha = FillAlphaScale;
-            const std::uint32_t WedgeBaseColor = ResolveBoneColor(Skeleton, E.m_iBone, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds);
+            const std::uint32_t WedgeBaseColor = ResolveBoneColor(Skeleton, E.m_iBone, Mode, MaskGroupIdx, Style.m_NormalColor, Style.m_Kinds, Style.m_Colors);
             const auto  TintAt    = [&](const xmath::fvec3& P) -> std::uint32_t
             {
                 const std::uint32_t C = VertexColor(Style, P, bSelected, bHovered, WedgeBaseColor);

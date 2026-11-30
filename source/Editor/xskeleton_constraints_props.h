@@ -142,6 +142,7 @@ namespace xskeleton_editor
     struct cp_test
     {
         bool                m_bFeetPlanted = false;
+        bool                m_bShowLabels = true;       // the words drawn in the view (handle names, the joint summary, Relaxed / Twist now); hover tips stay
         cp_drag             m_DragAlong = cp_drag::FREE;
         cp_pin              m_PinMode = cp_pin::BOTH;
         std::string         m_Result;
@@ -149,6 +150,7 @@ namespace xskeleton_editor
         bool                m_bPin = false, m_bClearPins = false, m_bReset = false;
         XPROPERTY_DEF
         ( "Test", cp_test
+        , obj_member<"ShowLabels",  &cp_test::m_bShowLabels, member_help<"Show the words in the view (handle names, the joint summary, Relaxed, Twist now, pin, swivel, pull). Off when they get in the way; pointing at a handle still explains it.">>
         , obj_member<"FeetPlanted", &cp_test::m_bFeetPlanted, member_help<"A pull moves the whole body: both feet stay where they are, the hips move - every joint inside its limit.">>
         , obj_member<"DragAlong",   &cp_test::m_DragAlong,   member_enum_span<cp_drag_v>, member_help<"Free: the orange handle follows the mouse on the plane facing the camera. X, Y, Z: only along that axis.">>
         , obj_member<"PinMode",     &cp_test::m_PinMode,     member_enum_span<cp_pin_v>, member_help<"What a new pin holds: position, rotation or both.">>
@@ -204,7 +206,6 @@ namespace xskeleton_editor
     struct constraints_props
     {
         bool                m_bMode = false, m_bLimitsOn = false;
-        bool                m_bShowLabels = true;       // the words drawn in the view (handle names, the joint summary, Relaxed / Twist now); hover tips stay
         std::string         m_Message;
         cp_selected         m_Sel;
         cp_test             m_Test;
@@ -214,12 +215,9 @@ namespace xskeleton_editor
         cp_from_anims       m_FromAnims;
         XPROPERTY_DEF
         ( "Constraints", constraints_props
-        , obj_member<"ConstraintsMode", &constraints_props::m_bMode, member_help<"Shows the selected bone's constraint on the bone: drag its handles to change it, the orange one to test it. The test pose is never saved.">>
         , obj_member<"LimitsOn",        &constraints_props::m_bLimitsOn, member_help<"Off: what you see is a preview (compiled skeletons have no limits). On: the limits are compiled; the profile is pinned.">>
-        , obj_member<"ShowLabels",      &constraints_props::m_bShowLabels, member_help<"Show the words in the view (handle names, the joint summary, Relaxed, Twist now, pin, swivel, pull). Off when they get in the way; pointing at a handle still explains it.">>
         , obj_member<"Message",         &constraints_props::m_Message, member_flags<flags::SHOW_READONLY>, member_dynamic_flags<+[](const constraints_props& O) { xproperty::flags::type F{}; F.m_bDontShow = O.m_Message.empty(); return F; }> >
         , obj_member<"Selected",        &constraints_props::m_Sel >
-        , obj_member<"Test",            &constraints_props::m_Test >
         , obj_member<"TestPoses",       &constraints_props::m_Poses >
         , obj_member<"NeedsAttention",  &constraints_props::m_Attention, member_array_size_readonly<> >
         , obj_member<"WholeSkeleton",   &constraints_props::m_Whole >
