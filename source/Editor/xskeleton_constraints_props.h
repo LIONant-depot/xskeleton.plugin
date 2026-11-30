@@ -167,7 +167,6 @@ namespace xskeleton_editor
         , obj_member<"Poses",  &cp_test_row::m_Poses,  member_array_size_readonly<> >
         , XSK_CP_BUTTON("AddPose",    cp_test_row, "Add the held pull as the next pose", m_bAdd, "Pull a bone first: that pull becomes this test's next pose (one undo step).")
         , XSK_CP_BUTTON("Show",       cp_test_row, "Show", m_bShow, "Runs this test in the view: its poses in order, left on the last one solved.")
-        , XSK_CP_BUTTON("DeleteTest", cp_test_row, "Delete test", m_bDelete, "Removes the test (one undo step).")
         )
     };
     struct cp_poses
@@ -178,10 +177,9 @@ namespace xskeleton_editor
         XPROPERTY_DEF
         ( "Tests", cp_poses
         , obj_member<"Summary", &cp_poses::m_Summary, member_flags<flags::SHOW_READONLY>, member_help<"Saved tests are re-run after every limit change (undo included).">>
-        , XSK_CP_BUTTON("NewTest", cp_poses, "New test from the held pull", m_bSave, "A new test: the feet and pins as they are now, the held pull as its first pose.")
         , XSK_CP_BUTTON("RunAll", cp_poses, "Run all", m_bRunAll, "Every test, one after the other, on the current limits and IK: passed or not.")
         , XSK_CP_BUTTON("Next", cp_poses, "Next", m_bNext, "Shows the next test (one per click, round the list) and says whether it passes.")
-        , obj_member<"Tests",   &cp_poses::m_Tests, member_array_size_readonly<> >
+        , obj_member<"Tests",   &cp_poses::m_Tests, member_help<"+ adds a test (the held pull is its first pose, with the feet and pins as they are; nothing pulled: an empty test); the trashcan deletes one. One undo step each.">>
         )
     };
 

@@ -2282,7 +2282,8 @@ namespace xskeleton_editor
             for (const auto& C : pDesc->m_PoseChecks)
             {
                 check_result Rz;
-                if (!ApplyCheck(C, &Rz)) { Rz = {}; Rz.m_Note = "its bones are gone"; }
+                if (C.Poses().empty()) Rz.m_Note = "no poses yet: pull a bone, then Add pose";
+                else if (!ApplyCheck(C, &Rz)) { Rz = {}; Rz.m_Note = "its bones are gone"; }
                 m_CheckRes.push_back(std::move(Rz));
             }
             std::tie(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase) = Keep;
@@ -2291,12 +2292,14 @@ namespace xskeleton_editor
         std::string SaveCheck(std::string Name) noexcept
         {
             xskeleton_desc::pose_check C;
-            if (!CaptureCheck(C)) return "New test: pull a bone first (the held pull is its first pose)";
+            const bool bPose = CaptureCheck(C);      // (nothing pulled: an empty test - Add pose fills it)
+            if (!bPose) { C.m_bPlantFeet = m_bPlantFeet; for (const auto& Pn : m_Pins) C.m_Pins.push_back({ m_JNames[std::size_t(Pn.m_Bone)], Pn.m_Mode, Pn.m_P, Pn.m_R }); }
             if (Name.empty()) { auto* pD = Desc(); Name = std::format("Test {}", pD ? pD->m_PoseChecks.size() + 1 : 1); }
             C.m_Name = Name;
             const auto Err = CommitJointEdit("New test " + Name, [&](desc& D) { std::erase_if(D.m_PoseChecks, [&](const auto& X) { return X.m_Name == Name; }); D.m_PoseChecks.push_back(C); return std::string{}; });
             m_bChecksStale = true;
-            return Err.empty() ? "saved test " + Name + "; " + PinBone(m_PullEff, 1) : "New test: " + Err;      // (the pose just added is pinned at once - its position - so the next pull holds it; Tomas 2026-11-30)
+            if (!Err.empty()) return "New test: " + Err;
+            return bPose ? "saved test " + Name + "; " + PinBone(m_PullEff, 1) : "saved test " + Name + " (empty: pull a bone, then Add pose)";      // (the pose just added is pinned at once - its position - so the next pull holds it; Tomas 2026-11-30)
         }
         // a test's poses: Op 0 add (the held pull becomes its next pose), 1 save over pose k, 2 delete pose k (k from 1)
         std::string EditPose(const std::string& Name, int k, int Op) noexcept
@@ -3241,10 +3244,11 @@ namespace xskeleton_editor
             {
                 ImVec2 Ps; if (Pn.m_Bone < 0 || Pn.m_Bone >= int(m_Scaled.size()) || !ProjectView(m_Scaled[Pn.m_Bone].m_Position, Min, Size, Ps)) continue;
                 const ImVec2 Hd(Ps.x + 9, Ps.y - 17);
-                m_PinHeads.push_back({ Pn.m_Bone, Hd });
                 const float dx = Mouse.x - Hd.x, dy = Mouse.y - Hd.y;
-                const bool bHot = m_PinHover < 0 && !m_bPulling && !m_bTwisting && !m_bSwiveling && m_JDrag < 0 && dx * dx + dy * dy < 81.0f;
+                const bool bIn = Hd.x >= Min.x && Hd.y >= Min.y && Hd.x <= Min.x + Size.x && Hd.y <= Min.y + Size.y;      // (a head outside the view is no button)
+                const bool bHot = bIn && m_PinHover < 0 && !m_bPulling && !m_bTwisting && !m_bSwiveling && m_JDrag < 0 && dx * dx + dy * dy < 81.0f;
                 if (bHot) m_PinHover = Pn.m_Bone;
+                if (bIn) m_PinHeads.push_back({ Pn.m_Bone, Hd });
                 const ImU32 Rd = IM_COL32(255, 70, 70, 255);
                 pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(20, 20, 20, 255), 4.0f); pDraw->AddLine(Ps, ImVec2(Ps.x + 8, Ps.y - 14), IM_COL32(230, 230, 230, 255), 2.0f);
                 pDraw->AddCircleFilled(Hd, bHot ? 8.0f : 6.0f, Rd); pDraw->AddCircle(Hd, bHot ? 8.0f : 6.0f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
@@ -3723,7 +3727,14 @@ namespace xskeleton_editor
         {
             auto* pDesc = Desc();
             if (!pDesc) return;
-            if (std::exchange(P.m_bSave, false)) m_JointMsg = SaveCheck("");
+            {   // the Tests array edited in the inspector (Tomas 2026-11-30: + adds, the trashcan deletes): a row without an index is new; an index
+                // missing from the rows was deleted
+                const int n = int(pDesc->m_PoseChecks.size());
+                std::vector<bool> Kept(std::size_t(n), false); bool bNew = false;
+                for (const auto& T : P.m_Tests) { if (T.m_Index >= 0 && T.m_Index < n) Kept[std::size_t(T.m_Index)] = true; else bNew = true; }
+                for (int i = 0; i < n; ++i) if (!Kept[std::size_t(i)]) { m_JointMsg = DeleteCheck(pDesc->m_PoseChecks[std::size_t(i)].m_Name); return; }
+                if (bNew) { m_JointMsg = SaveCheck(""); return; }
+            }
             if (std::exchange(P.m_bRunAll, false)) m_JointMsg = RunAllChecks();
             if (std::exchange(P.m_bNext, false)) m_JointMsg = NextCheck();
             for (auto& T : P.m_Tests)
@@ -3732,7 +3743,6 @@ namespace xskeleton_editor
                 const std::string Name = pDesc->m_PoseChecks[std::size_t(T.m_Index)].m_Name;
                 if (std::exchange(T.m_bShow, false)) { ApplyCheck(pDesc->m_PoseChecks[std::size_t(T.m_Index)]); m_NextCheck = T.m_Index + 1; m_JointMsg = "showing test " + Name; }
                 if (std::exchange(T.m_bAdd, false)) { m_JointMsg = EditPose(Name, 0, 0); return; }
-                if (std::exchange(T.m_bDelete, false)) { m_JointMsg = DeleteCheck(Name); return; }
                 for (auto& R : T.m_Poses)
                 {
                     if (std::exchange(R.m_bSave, false)) { m_JointMsg = EditPose(Name, R.m_Index + 1, 1); return; }
