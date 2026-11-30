@@ -474,6 +474,31 @@ namespace xskeleton_editor
         }
     };
 
+    // SetIKExclude (R203): a bone in or out of the full-body IK, one undo step - the IK column's icon, the IK menu and the console
+    struct set_ik_exclude_cmd : edit_cmd
+    {
+        xcmdline::parser::handle m_hBone, m_hExclude;
+        set_ik_exclude_cmd(xundo::system& System, xeditor::descriptor_document& Doc, const xskeleton_desc::details& Details) noexcept
+            : edit_cmd(System, Doc, Details, "SetIKExclude", "A bone in or out of the full-body IK (undoable). Usage: SetIKExclude -Bone \"bone name\" -Exclude 1|0")
+        { RegisterArguments(); }
+        void RegisterArguments() noexcept override
+        {
+            m_hBone    = m_Parser.addOption("Bone", "the bone's name", true, 1);
+            m_hExclude = m_Parser.addOption("Exclude", "1: the IK leaves it still; 0: it may turn (the default)", true, 1);
+        }
+        std::string Redo() noexcept override
+        {
+            if (!m_Doc.isLoaded()) return "SetIKExclude: nothing loaded";
+            std::string Bone, Ex;
+            if (!xeditor::cmd_util::GetArg(m_Parser, m_hBone, Bone) || !xeditor::cmd_util::GetArg(m_Parser, m_hExclude, Ex) || Bone.empty()) return "SetIKExclude: bad arguments";
+            if (Ex != "0" && Ex != "1") return "SetIKExclude: -Exclude is 1 or 0";
+            auto& V = Desc().m_IKExclude;
+            std::erase(V, Bone);
+            if (Ex == "1") V.push_back(Bone);
+            return {};
+        }
+    };
+
     // SetMaskWeight: the weight of bones in a mask layer, optionally down their whole subtrees
     struct set_mask_weight_cmd : edit_cmd
     {
@@ -570,6 +595,7 @@ namespace xskeleton_editor
                     m_hMirror = m_Parser.addOption("Asym", "the asymmetric-pair question: Overwrite, This or Cancel", false, 1);
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
+                    m_hMoved       = m_Parser.addOption("Moved", "1: the bones the test pose turned from where the pull started (degrees, largest first)", false, 1);
                     m_hPullAxis    = m_Parser.addOption("PullAxis", "Free, X, Y or Z: the pull handle moves only along that model axis (through where the drag started)", false, 1);
                     m_hSaveCheck   = m_Parser.addOption("SaveCheck",   "<name>: the held test (pull, twist, swivel, feet, pins) saved in the skeleton; re-run after every limit edit", false, 1);
                     m_hDeleteCheck = m_Parser.addOption("DeleteCheck", "<name>", false, 1);
@@ -607,7 +633,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis, m_hMoved;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -647,6 +673,7 @@ namespace xskeleton_editor
         set_bone_cmd                                            m_SetBone;
         set_template_cmd                                        m_SetTemplate;
         set_limbs_cmd                                           m_SetLimbs;
+        set_ik_exclude_cmd                                      m_SetIKExclude;
         xeditor::inspector_panel                                m_IKInspector{ "IK" };
         ik_props                                                m_IK;
         std::vector<std::string>                                m_IKBones;      // the bone names the IK tab's pickers list (hierarchy order)
@@ -822,7 +849,7 @@ namespace xskeleton_editor
 
         session(xresource::full_guid Guid, xresource_editor::library::guid LibraryGuid, xgpu::device* pDevice) noexcept
             : descriptor_editor("Skeleton", Guid, LibraryGuid, pDevice)
-            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_SetLimbs(m_Undo, m_Document, m_Details), m_AddMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::ADD), m_RemoveMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::REMOVE), m_RenameMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::RENAME), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
+            , m_SetBone(m_Undo, m_Document, m_Details), m_SetTemplate(m_Undo, m_Document, m_Details), m_SetLimbs(m_Undo, m_Document, m_Details), m_SetIKExclude(m_Undo, m_Document, m_Details), m_AddMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::ADD), m_RemoveMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::REMOVE), m_RenameMaskLayer(m_Undo, m_Document, m_Details, mask_layer_cmd::op::RENAME), m_MatchLOD(m_Undo, m_Document, m_Details), m_SetMaskWeight(m_Undo, m_Document, m_Details)
             , m_SetPreview(m_Undo, m_Settings), m_ListPreview(m_Undo, m_Settings)
             , m_CameraCmds(m_Undo, m_Scene.Camera())
             , m_ListBones      (m_Undo, *this, query_cmd::kind::list_bones,      "ListBones",      "Every compiled bone: index, name, raw name, parent, flags, LOD and its override. Usage: ListBones")
@@ -1328,6 +1355,8 @@ namespace xskeleton_editor
                         }
                     }
                     if (SkinC == "1") Said = SkinCheck();
+                    {   std::string Mv; GetArg(Cmd.m_Parser, Cmd.m_hMoved, Mv);
+                        if (Mv == "1") Said = MovedBones(); }
                 }
                 if (xstrtool::findI(Chk, "rev") == 0 && m_JCheckT == -2 && m_JCheckBone >= 0) { Said = JointCommand(std::format("JointReview -Bone {}{} -By User", xeditor::Quote(m_JNames[m_JCheckBone]), bSymV ? " -Mirror 1" : "")); m_JCheckT = -1; }
                 if (!Asym.empty() && m_bJAsymPopup) Said = ResolveAsym(xstrtool::findI(Asym, "over") == 0 ? 0 : xstrtool::findI(Asym, "this") == 0 ? 1 : 2);
@@ -1777,6 +1806,18 @@ namespace xskeleton_editor
                 ImGui::TableSetColumnIndex(5);
                 const std::string& Role = iBone >= 0 && iBone < int(m_IKRole.size()) ? m_IKRole[std::size_t(iBone)] : std::string();
                 ImGui::PushID(Raw.c_str());
+                {   // R203: first, included (filled dot, the default) or excluded (hollow, crossed); a click toggles it (one undo step)
+                    const bool bEx = IKExcluded(iBone);
+                    const float H = ImGui::GetTextLineHeight();
+                    const ImVec2 P = ImGui::GetCursorScreenPos();
+                    if (ImGui::InvisibleButton("##ikin", ImVec2(H, H)) && iBone >= 0) Pending = SetIKExcludeCmd(iBone, !bEx);
+                    const ImVec2 C(P.x + H * 0.5f, P.y + H * 0.5f); const float R = H * 0.3f;
+                    auto* pDL = ImGui::GetWindowDrawList();
+                    if (bEx) { pDL->AddCircle(C, R, IM_COL32(150, 150, 150, 255), 0, 1.5f); pDL->AddLine(ImVec2(C.x - R, C.y + R), ImVec2(C.x + R, C.y - R), IM_COL32(150, 150, 150, 255), 1.5f); }
+                    else pDL->AddCircleFilled(C, R, IM_COL32(120, 220, 120, 255));
+                    if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", bEx ? "Excluded: the full-body IK leaves this bone still. Click to include it" : "Included: the full-body IK may turn this bone (the default). Click to exclude it");
+                    ImGui::SameLine(0, 4);
+                }
                 if (!Role.empty()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(m_IKColors[std::size_t(iBone)]));
                 if (ImGui::Selectable(Role.empty() ? "-##ik" : (Role + "##ik").c_str(), false) && iBone >= 0) ImGui::OpenPopup("IKCell");
                 if (!Role.empty()) ImGui::PopStyleColor();
@@ -2246,6 +2287,7 @@ namespace xskeleton_editor
         {
             using namespace xanimation;
             m_PullBase = m_bTestPose ? m_TestPose : m_JRest;
+            m_TestPose = m_PullBase;      // (a new pull's seed is where it starts: after Reset pose, the discarded pose seeded it and the answer depended on history)
             bool bMoved = false;
             std::vector<std::uint8_t> W; PullWritable(W);
             for (int a = 0; a < int(W.size()); ++a)     // (SolvePull's writable joints)
@@ -2289,9 +2331,9 @@ namespace xskeleton_editor
                 for (int a = m_PullBone; a >= 0; a = m_JParents[a]) Mark(a);
                 for (const auto& Pn : m_Pins) for (int a = Pn.m_Bone; a >= 0 && a != m_FeetHips; a = m_JParents[a]) Mark(a);
                 Mark(m_FeetHips);
-                return;
             }
-            for (int k = 0, a = m_PullBone; k < 3 && a >= 0; ++k, a = m_JParents[a]) Mark(a);
+            else for (int k = 0, a = m_PullBone; k < 3 && a >= 0; ++k, a = m_JParents[a]) Mark(a);
+            for (int b = 0; b < int(W.size()); ++b) if (IKExcluded(b)) W[std::size_t(b)] = 0;      // R203: an excluded bone stays still
         }
 
         // The pull's request (the effector toward the held target) solved from the pose the pull started on; the same request again after
@@ -3749,7 +3791,31 @@ namespace xskeleton_editor
                 Set(Body == N ? std::string() : Body, V);
             }
             if (!bIn && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("This bone starts or ends no limb and is not the body bone");
+            const bool bEx = IKExcluded(iBone);
+            if (ImGui::MenuItem("Exclude from IK", nullptr, bEx)) Pending = SetIKExcludeCmd(iBone, !bEx);
+            if (ImGui::IsItemHovered()) xeditor::hint::Text("The full-body IK leaves an excluded bone still (the head, the fingers); every other bone may turn");
         }
+        // The bones the test pose turned from the pull's start (what IK moved): "Moved: Hips 12.3, LThigh 8.1, ..." (> 0.1 degree)
+        std::string MovedBones() const noexcept
+        {
+            const auto& A = m_PullBase.m_Rotation; const auto& B = m_TestPose.m_Rotation;
+            if (A.size() != B.size() || A.empty()) return "Moved: no pull yet";
+            std::vector<std::pair<float, int>> M;
+            for (std::size_t i = 0; i < A.size() && i < m_JNames.size(); ++i)
+            {
+                const float d = 2.0f * std::acos(std::min(1.0f, std::abs(xmath::fquat::Dot(A[i], B[i])))) * 57.29578f;
+                if (d > 0.1f) M.push_back({ d, int(i) });
+            }
+            std::ranges::sort(M, std::greater<>{});
+            std::string S = "Moved:"; for (const auto& [d, i] : M) S += std::format(" {} {:.1f},", m_JNames[std::size_t(i)], d);
+            return M.empty() ? "Moved: none" : S.substr(0, S.size() - 1);
+        }
+        bool IKExcluded(int iBone) noexcept
+        {
+            const auto* pD = Desc();
+            return pD && iBone >= 0 && iBone < int(m_JNames.size()) && std::ranges::find(pD->m_IKExclude, m_JNames[std::size_t(iBone)]) != pD->m_IKExclude.end();
+        }
+        std::string SetIKExcludeCmd(int iBone, bool bExclude) const noexcept { return std::format("SetIKExclude -Bone {} -Exclude {}", xeditor::Quote(m_JNames[std::size_t(iBone)]), bExclude ? 1 : 0); }
 
         // The IK tab: one row per limb (R194: picked bones, the whole chain, guess vs yours, what uses it, reset to the guess), Try your best
         // greyed when it would change nothing, and the Constraints tab's test pose to see the limbs work

@@ -445,6 +445,7 @@ namespace xskeleton_desc
         limb_setup                  m_LimbSetup     = limb_setup::AUTO;   // R187/R188: Auto = the guess (as before); Custom = m_Limbs is the truth, even empty
         std::string                 m_BodyBone      = {};                 // Custom: the bone that moves when the feet stay planted (the hips); empty: none
         std::vector<limb>           m_Limbs         = {};
+        std::vector<std::string>    m_IKExclude     = {};                 // R203: bones the full-body IK leaves still (by bone name); every other bone may turn
         std::string                 m_LimbsFrom     = {};                 // where the rows came from: "xLION IK for Humans v1", "Try your best (guessed)", "modified from ..."; empty: typed by you
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
         std::vector<joint_override> m_JointOverrides = {};
@@ -564,6 +565,7 @@ namespace xskeleton_desc
         , obj_member<"LimbSetup",       &descriptor::m_LimbSetup, member_enum_span<limb_setup_v>, member_flags<flags::DONT_SHOW>, member_help<"Auto: the IK limbs are guessed (bone names, else shape). Custom: the Limbs list below is used as it is - nothing guessed; an empty list means no limb IK">>
         , obj_member<"BodyBone",        &descriptor::m_BodyBone, member_flags<flags::DONT_SHOW>, member_help<"Custom: the bone that moves when the feet stay planted (usually the hips)">>
         , obj_member<"Limbs",           &descriptor::m_Limbs, member_flags<flags::DONT_SHOW>, member_help<"Custom: the IK limbs. Foot IK uses each Plant limb of three bones (thigh -> calf -> foot)">>
+        , obj_member<"IKExclude",       &descriptor::m_IKExclude, member_flags<flags::DONT_SHOW>, member_help<"Bones the full-body IK leaves still (the head, the fingers...); every other bone may turn">>
         , obj_member<"LimbsFrom",       &descriptor::m_LimbsFrom, member_flags<flags::DONT_SHOW>, member_help<"Where the limbs came from (a preset, the guess, or modified from one); the rows themselves are what is used">>
         , obj_member<"JointProfile",    &descriptor::m_JointProfile, member_enum_span<joint_profile_v>, member_help<"The preset the joints without an override take, pinned by version.">>
         , obj_member<"JointOverrides",  &descriptor::m_JointOverrides >
