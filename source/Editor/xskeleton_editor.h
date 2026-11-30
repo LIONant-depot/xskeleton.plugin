@@ -2221,9 +2221,13 @@ namespace xskeleton_editor
             std::vector<xmath::fquat> Rr; std::vector<xmath::fvec3> Pr;
             xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_JRest, Rr, Pr);
             P.m_BoneName = m_JNames[std::size_t(m_PullBone)];
-            P.m_Target = Pr[m_PullEff] + (m_PullTargetView - m_FrozenView[m_PullEff]) * (1.0f / S);
+            // where the bone got to, not where the handle is (Tomas 2026-11-30: a handle dragged past the reach saved a point the test could never
+            // reach): the pose saved is the pose you see, and a test fails only when something later breaks it
+            std::vector<xmath::fquat> Rn; std::vector<xmath::fvec3> Pn;
+            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_bTestPose ? m_TestPose : m_JRest, Rn, Pn);
+            P.m_Target = Pn[std::size_t(m_PullEff)];
             P.m_Twist = m_PullTwist * 57.29578f; P.m_bSwivel = m_bSwivel;
-            P.m_Swivel = Pr[m_PullBone] + (m_SwivelTargetView - m_FrozenView[m_PullBone]) * (1.0f / S);
+            P.m_Swivel = m_bSwivel ? Pn[std::size_t(m_PullBone)] : Pr[m_PullBone] + (m_SwivelTargetView - m_FrozenView[m_PullBone]) * (1.0f / S);
             return true;
         }
         // a new test: the feet and pins as they are now, and the held pull as its first pose
