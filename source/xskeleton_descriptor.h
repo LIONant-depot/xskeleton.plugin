@@ -321,6 +321,27 @@ namespace xskeleton_desc
     };
     XPROPERTY_REG(pose_check_pin)
 
+    // One pose of a saved test (Tomas 2026-11-30): a bone pulled to a point. A test solves its poses in order; each reached point is then
+    // pinned (position) while the next is solved; the test stops at the first pose that misses
+    struct pose_check_step
+    {
+        std::string     m_BoneName  = {};                   // the pulled bone (its first child is the effector)
+        xmath::fvec3    m_Target    = { 0, 0, 0 };          // model space
+        float           m_Twist     = 0;                    // degrees about the limb
+        bool            m_bSwivel   = false;
+        xmath::fvec3    m_Swivel    = { 0, 0, 0 };
+
+        XPROPERTY_DEF
+        ( "PoseCheckStep", pose_check_step
+        , obj_member<"BoneName", &pose_check_step::m_BoneName >
+        , obj_member<"Target",   &pose_check_step::m_Target >
+        , obj_member<"Twist",    &pose_check_step::m_Twist >
+        , obj_member<"Swivel",   &pose_check_step::m_bSwivel >
+        , obj_member<"SwivelAt", &pose_check_step::m_Swivel >
+        )
+    };
+    XPROPERTY_REG(pose_check_step)
+
     struct pose_check
     {
         std::string                 m_Name      = {};
@@ -331,6 +352,10 @@ namespace xskeleton_desc
         xmath::fvec3                m_Swivel    = { 0, 0, 0 };          // where the pulled bone's joint is asked to be (model space)
         bool                        m_bPlantFeet = false;
         std::vector<pose_check_pin> m_Pins      = {};
+        std::vector<pose_check_step> m_Steps    = {};                   // the poses, in order (a test saved before poses existed has none: BoneName... above is its one pose)
+
+        // the poses to solve: Steps, else the one pose of a test saved before poses existed
+        std::vector<pose_check_step> Poses() const { if (!m_Steps.empty() || m_BoneName.empty()) return m_Steps; return { { m_BoneName, m_Target, m_Twist, m_bSwivel, m_Swivel } }; }
 
         XPROPERTY_DEF
         ( "PoseCheck", pose_check
@@ -342,6 +367,7 @@ namespace xskeleton_desc
         , obj_member<"SwivelAt",  &pose_check::m_Swivel >
         , obj_member<"PlantFeet", &pose_check::m_bPlantFeet >
         , obj_member<"Pins",      &pose_check::m_Pins >
+        , obj_member<"Poses",     &pose_check::m_Steps >
         )
     };
     XPROPERTY_REG(pose_check)

@@ -139,18 +139,49 @@ namespace xskeleton_editor
         )
     };
 
+    // The saved tests (Tomas 2026-11-30): Tests[], each a Name, its Poses[] (each with Save pose) and Passed. A test solves its poses in
+    // order, each reached point pinned before the next; it stops at the first pose that misses
+    struct cp_pose_row
+    {
+        std::string m_Label, m_Result;
+        int         m_Test = -1, m_Index = -1;
+        bool        m_bSave = false, m_bDelete = false;
+        XPROPERTY_DEF
+        ( "Pose", cp_pose_row
+        , obj_member<"Pose",   &cp_pose_row::m_Label,  member_flags<flags::SHOW_READONLY>, member_help<"The bone pulled and the point it must reach (model space, metres).">>
+        , obj_member<"Result", &cp_pose_row::m_Result, member_flags<flags::SHOW_READONLY>, member_help<"Reached, or how far it missed and why. Poses after a miss are not run.">>
+        , XSK_CP_BUTTON("SavePose",   cp_pose_row, "Save pose", m_bSave,   "This pose becomes the pull you are holding now (one undo step).")
+        , XSK_CP_BUTTON("DeletePose", cp_pose_row, "Delete pose", m_bDelete, "Removes this pose from the test (one undo step).")
+        )
+    };
+    struct cp_test_row
+    {
+        std::string                 m_Name, m_Passed;
+        int                         m_Index = -1;
+        std::vector<cp_pose_row>    m_Poses;
+        bool                        m_bShow = false, m_bAdd = false, m_bDelete = false;
+        XPROPERTY_DEF
+        ( "Test", cp_test_row
+        , obj_member<"Name",   &cp_test_row::m_Name,   member_flags<flags::SHOW_READONLY> >
+        , obj_member<"Passed", &cp_test_row::m_Passed, member_flags<flags::SHOW_READONLY>, member_help<"Every pose reached, each held while the next was solved. Re-run after every limit change.">>
+        , obj_member<"Poses",  &cp_test_row::m_Poses,  member_array_size_readonly<> >
+        , XSK_CP_BUTTON("AddPose",    cp_test_row, "Add the held pull as the next pose", m_bAdd, "Pull a bone first: that pull becomes this test's next pose (one undo step).")
+        , XSK_CP_BUTTON("Show",       cp_test_row, "Show", m_bShow, "Runs this test in the view: its poses in order, left on the last one solved.")
+        , XSK_CP_BUTTON("DeleteTest", cp_test_row, "Delete test", m_bDelete, "Removes the test (one undo step).")
+        )
+    };
     struct cp_poses
     {
-        std::string         m_Summary;
-        std::vector<cp_row> m_Rows;
-        bool                m_bSave = false, m_bRunAll = false, m_bNext = false;
+        std::string                 m_Summary;
+        std::vector<cp_test_row>    m_Tests;
+        bool                        m_bSave = false, m_bRunAll = false, m_bNext = false;
         XPROPERTY_DEF
-        ( "TestPoses", cp_poses
-        , obj_member<"Summary", &cp_poses::m_Summary, member_flags<flags::SHOW_READONLY>, member_help<"Saved tests (goals): a bone, where it must reach, the twist, the feet and pins. Re-run after every limit change (undo included).">>
-        , XSK_CP_BUTTON("SaveCurrentTest", cp_poses, "Save the current test", m_bSave, "Saves the held pull (target, twist, swivel, feet, pins) in the skeleton.")
-        , XSK_CP_BUTTON("RunAll", cp_poses, "Run all", m_bRunAll, "Every saved test, one after the other, on the current limits and IK: pass or fail each.")
-        , XSK_CP_BUTTON("Next", cp_poses, "Next", m_bNext, "Shows the next saved test (one per click, round the list) and says whether it passes.")
-        , obj_member<"Poses",   &cp_poses::m_Rows, member_array_size_readonly<> >
+        ( "Tests", cp_poses
+        , obj_member<"Summary", &cp_poses::m_Summary, member_flags<flags::SHOW_READONLY>, member_help<"Saved tests are re-run after every limit change (undo included).">>
+        , XSK_CP_BUTTON("NewTest", cp_poses, "New test from the held pull", m_bSave, "A new test: the feet and pins as they are now, the held pull as its first pose.")
+        , XSK_CP_BUTTON("RunAll", cp_poses, "Run all", m_bRunAll, "Every test, one after the other, on the current limits and IK: passed or not.")
+        , XSK_CP_BUTTON("Next", cp_poses, "Next", m_bNext, "Shows the next test (one per click, round the list) and says whether it passes.")
+        , obj_member<"Tests",   &cp_poses::m_Tests, member_array_size_readonly<> >
         )
     };
 
@@ -232,6 +263,8 @@ namespace xskeleton_editor
     XPROPERTY_REG(cp_selected)
     XPROPERTY_REG(cp_row)
     XPROPERTY_REG(cp_test)
+    XPROPERTY_REG(cp_pose_row)
+    XPROPERTY_REG(cp_test_row)
     XPROPERTY_REG(cp_poses)
     XPROPERTY_REG(cp_whole)
     XPROPERTY_REG(cp_from_anims)
