@@ -3106,8 +3106,9 @@ namespace xskeleton_editor
             const auto Status = m_EditMode == edit_ik_v ? std::string(m_bTestPose ? "IK - test pose, not saved (Reset it in Test pose, left)" : "IK - drag the orange handle to pull a bone; Feet planted (Test pose, left) holds the Plant limbs") : std::format("Joint limits {} - {}", Desc()->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "on" : "off (preview)"
                                            , m_bJInclude ? "INCLUDE THIS POSE: pull the chain; only this joint's limit is lifted (Include / Cancel in the panel)"
                                            : m_bTestPose ? "preview pose, not saved (Reset it in Test pose, left)" : SelectedJoint() < 0 ? "click a bone to test its joint" : "drag a handle to edit, the orange one to test");
-            Text(ImVec2(Min.x + 8, Min.y + 8), IM_COL32(255, 230, 150, 255), Status);
-            if (m_JCheckT != -1 && !m_JCheckLabel.empty()) Text(ImVec2(Min.x + 8, Min.y + 30), IM_COL32(170, 230, 255, 255), m_JCheckLabel);
+            const bool bWords = m_CProps.m_Test.m_bShowLabels;      // (ShowLabels off: no words in the view but the hover tips)
+            if (bWords) Text(ImVec2(Min.x + 8, Min.y + 8), IM_COL32(255, 230, 150, 255), Status);
+            if (bWords && m_JCheckT != -1 && !m_JCheckLabel.empty()) Text(ImVec2(Min.x + 8, Min.y + 30), IM_COL32(170, 230, 255, 255), m_JCheckLabel);
 
             const int b = SelectedJoint();
             auto* pDesc = Desc();
@@ -3462,7 +3463,7 @@ namespace xskeleton_editor
                     pDraw->AddCircle(G, 9.0f, IM_COL32(255, 255, 255, 200), 0, 2.0f);                // the target asked for (a ghost)
                     if (m_PullRep.m_Status != ik_status::REACHED) pDraw->AddLine(Hs, G, IM_COL32(255, 80, 60, 220), 1.5f);   // the gap
                     const bool bOnHandle = (G.x - Hs.x) * (G.x - Hs.x) + (G.y - Hs.y) * (G.y - Hs.y) < 60.0f * 60.0f;      // (below the twist ring, never over its words)
-                    Text(bOnHandle ? ImVec2(Hs.x - 40, Hs.y + 42) : ImVec2(G.x + 12, G.y - 8), m_PullRep.m_Status == ik_status::REACHED ? IM_COL32(150, 255, 150, 255) : IM_COL32(255, 160, 140, 255), m_PullNote);
+                    if (m_CProps.m_Test.m_bShowLabels) Text(bOnHandle ? ImVec2(Hs.x - 40, Hs.y + 42) : ImVec2(G.x + 12, G.y - 8), m_PullRep.m_Status == ik_status::REACHED ? IM_COL32(150, 255, 150, 255) : IM_COL32(255, 160, 140, 255), m_PullNote);
                 }
             }
         }
