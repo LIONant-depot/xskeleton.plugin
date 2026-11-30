@@ -32,6 +32,7 @@
 #include "xskeleton_constraints_props.h"     // the Constraints panel as properties     // the skin under the bones (Test: a bad limit shows as a broken mesh, R174)
 #include "xskeleton_ik_props.h"     // the IK tab (R191)
 #include "source/Tools/Editor/xeditor_bone_field.h"     // the IK tab picks bones (R194)
+#include "source/Tools/Editor/xeditor_pick_cycle.h"     // click again to pick what is behind
 #include <functional>
 #include <unordered_map>
 
@@ -684,6 +685,8 @@ namespace xskeleton_editor
         std::string                                             m_ErrorMessage;
         std::unordered_map<std::uint32_t, std::string>          m_Names, m_RawNames;    // by CRC of the display name: the name, and the raw import name it came from
         std::vector<bone_world>                                 m_WorldFrozen, m_WorldBind, m_Scaled;
+        xeditor::pick_cycle                                     m_PickCycle;        // click again without moving: the bone behind (Tomas 2026-11-30: the root ball hid the feet)
+        std::vector<int>                                        m_PickHits;         // the bones under the mouse, nearest first
         xmath::fvec3                                            m_ShadowCenter{};       // the bones as drawn this frame: what the shadow fits
         float                                                   m_ShadowRadius = 1.0f;
         std::vector<bool>                                       m_IsTwist;
@@ -1961,7 +1964,8 @@ namespace xskeleton_editor
                 const auto Dir = m_Scene.m_View.RayFromScreen(Mouse.x, Mouse.y);
                 float T = 0;
                 int iHit = -1;
-                PickWedge(*pSkeleton, m_Scaled, m_Scene.m_View.getPosition(), Dir, m_Scene.m_Radius, iHit, T);
+                PickWedge(*pSkeleton, m_Scaled, m_Scene.m_View.getPosition(), Dir, m_Scene.m_Radius, iHit, T, &m_PickHits);
+                iHit = m_PickCycle.Next(m_PickHits, Mouse);      // (the mouse still since the last click: what is behind the bone picked then)
                 m_iHovered = iHit;
                 if (m_bJointsMode && m_JHandleHover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartHandleDrag(Mouse);   // a limit handle wins
                 else if (m_bJointsMode && m_bPullHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartPull();     // the handle wins over a pick
@@ -1969,6 +1973,7 @@ namespace xskeleton_editor
                 else if (m_bJointsMode && m_bSwivelHover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) StartSwivel();       // the elbow/knee
                 else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 {
+                    iHit = m_PickCycle.Click(m_PickHits, Mouse);
                     if (iHit != -1) Select(iHit, ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift);
                     else            ClearSelectionUnlessModifier(ImGui::GetIO().KeyCtrl, ImGui::GetIO().KeyShift);
                 }

@@ -1126,10 +1126,13 @@ namespace xskeleton_editor
         }
     }
 
-    inline void PickWedge(const xskeleton::skeleton& Skeleton, const std::vector<bone_world>& World, const xmath::fvec3& Origin, const xmath::fvec3& Dir, float OverallRadius, int& OutBone, float& OutT)
+    // Every bone under the ray, nearest first (each once, at its nearest hit): click again on one spot to pick what is behind (xeditor_pick_cycle.h)
+    inline void PickWedge(const xskeleton::skeleton& Skeleton, const std::vector<bone_world>& World, const xmath::fvec3& Origin, const xmath::fvec3& Dir, float OverallRadius, int& OutBone, float& OutT, std::vector<int>* pAll = nullptr)
     {
         OutBone = -1;
         OutT    = std::numeric_limits<float>::max();
+        std::vector<std::pair<float, int>> All;
+        const auto Hit = [&](float T, int iBone) { if (pAll) All.push_back({ T, iBone }); if (T < OutT) { OutT = T; OutBone = iBone; } };
 
         const auto Bones = Skeleton.getBones();
         if (World.size() != Bones.size()) return;
@@ -1146,8 +1149,8 @@ namespace xskeleton_editor
                 const xmath::fvec3& R0 = Shape.m_Ring[k];
                 const xmath::fvec3& R1 = Shape.m_Ring[(k + 1) & 3];
                 float T;
-                if (RayTriangleIntersect(Origin, Dir, A, R0, R1, T) && T < OutT) { OutT = T; OutBone = iBone; }
-                if (RayTriangleIntersect(Origin, Dir, B, R1, R0, T) && T < OutT) { OutT = T; OutBone = iBone; }
+                if (RayTriangleIntersect(Origin, Dir, A, R0, R1, T)) Hit(T, iBone);
+                if (RayTriangleIntersect(Origin, Dir, B, R1, R0, T)) Hit(T, iBone);
             }
         };
 
@@ -1156,7 +1159,7 @@ namespace xskeleton_editor
             if (Bones[i].m_iParent < 0 || !Joint[i]) continue;
             const xmath::fvec3& B = World[i].m_Position;
             if (const int iParent = From[i]; iParent >= 0) Test(World[iParent].m_Position, B, i, iParent);
-            if (float T; RaySphereIntersect(Origin, Dir, B, JointMarkerRadius(OverallRadius) * 1.5f, T) && T < OutT) { OutT = T; OutBone = i; }
+            if (float T; RaySphereIntersect(Origin, Dir, B, JointMarkerRadius(OverallRadius) * 1.5f, T)) Hit(T, i);
         }
 
         for (int i = 0; i < int(Bones.size()); ++i)
@@ -1164,7 +1167,12 @@ namespace xskeleton_editor
             if (Bones[i].m_iParent >= 0) continue;
 
             float T;
-            if (RaySphereIntersect(Origin, Dir, World[i].m_Position, RootSphereRadius(Skeleton, World, i, OverallRadius), T) && T < OutT) { OutT = T; OutBone = i; }
+            if (RaySphereIntersect(Origin, Dir, World[i].m_Position, RootSphereRadius(Skeleton, World, i, OverallRadius), T)) Hit(T, i);
+        }
+        if (pAll)
+        {
+            std::sort(All.begin(), All.end());
+            pAll->clear(); for (const auto& [T, b] : All) if (std::find(pAll->begin(), pAll->end(), b) == pAll->end()) pAll->push_back(b);
         }
     }
 
