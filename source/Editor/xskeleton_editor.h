@@ -3775,6 +3775,7 @@ namespace xskeleton_editor
             m_NextCheck = i + 1;
             const auto Ck = pDesc->m_PoseChecks[std::size_t(i)];
             check_result Rz;
+            if (Ck.Poses().empty()) return std::format("Next {}/{} {}: no poses yet", i + 1, n, Ck.m_Name);
             if (!ApplyCheck(Ck, &Rz)) return std::format("Next {}/{} {}: its bones are gone", i + 1, n, Ck.m_Name);
             return std::format("Next {}/{} {}: {} {}", i + 1, n, Ck.m_Name, Rz.m_bPass ? "PASS" : "FAIL", Rz.m_Note);
         }
