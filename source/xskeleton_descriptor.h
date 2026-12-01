@@ -475,6 +475,7 @@ namespace xskeleton_desc
         std::string                 m_LimbsFrom     = {};                 // where the rows came from: "xLION IK for Humans v1", "Try your best (guessed)", "modified from ..."; empty: typed by you
         joint_profile               m_JointProfile  = joint_profile::HUMANOID_V2;   // pinned by version: a newer preset never changes this skeleton by itself (it is always saved: a descriptor that saved v1 stays v1; one saved before limits existed never chose and takes the current default)
         std::vector<joint_override> m_JointOverrides = {};
+        std::vector<xproperty::sprop::container::prop> m_Unknown;  // (not a property) values read that this build does not know: written back as they were
         std::vector<pose_check>     m_PoseChecks     = {};     // editor only: the saved test poses (re-run after every limit edit)
 
         joint_override* findJointOverride(std::string_view Bone) noexcept { for (auto& J : m_JointOverrides) if (J.m_BoneName == Bone) return &J; return nullptr; }
@@ -567,7 +568,10 @@ namespace xskeleton_desc
                 m_bCompactTree = Depth(m_RootBone) > details::compact_depth_v;
                 if (m_bCompactTree) std::swap(Tree, m_RootBone);
             }
-            auto Err = xproperty::sprop::serializer::Stream<xproperty::settings::atomic_types_tuple>(Stream, *this, Context);
+            // a value this build does not know (a field a newer editor added) is kept and written back, never dropped: an older binary rewrites
+            // this file too (the Skin compiler emits the skeleton of an imported character) - it dropped the IK tests' poses (Tomas 2026-11-30)
+            if (isReading) m_Unknown.clear();
+            auto Err = xproperty::sprop::serializer::Stream<xproperty::settings::atomic_types_tuple>(Stream, this, *xproperty::getObject(*this), Context, &m_Unknown);
             if (!isReading && m_bCompactTree) std::swap(Tree, m_RootBone);
             if (Err) return Err;
             return m_bCompactTree ? StreamCompactTree(Stream, m_RootBone, isReading && m_Version.m_Minor < 1) : xerr{};

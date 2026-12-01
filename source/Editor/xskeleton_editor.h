@@ -2261,10 +2261,14 @@ namespace xskeleton_editor
                 const int b = BoneOf(P.m_BoneName), e = FirstChild(b);
                 m_PullBone = b; m_PullEff = e;
                 m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
-                BeginPullBase(S);
-                m_PullPlane = m_PullTargetView = m_FrozenView[e] + (P.m_Target - Pr[e]) * S;
+                const xmath::fvec3 From = BeginPullBase(S);
+                const xmath::fvec3 Goal = m_FrozenView[e] + (P.m_Target - Pr[e]) * S;
                 m_PullTwist = P.m_Twist / 57.29578f; m_bSwivel = P.m_bSwivel; m_SwivelTargetView = m_FrozenView[b] + (P.m_Swivel - Pr[b]) * S;
-                SolvePull(S); m_bPullHeld = true;
+                // replayed as it was built - a drag: the target moves there in small steps, each solved from the last answer (one jump to a far
+                // point with pins on can settle in a worse bend and miss a pose the person reached; Tomas 2026-11-30)
+                constexpr int nSteps = 12;
+                for (int i = 1; i <= nSteps; ++i) { m_PullPlane = m_PullTargetView = From + (Goal - From) * (float(i) / nSteps); SolvePull(S); }
+                m_bPullHeld = true;
                 const bool bOK = m_PullRep.m_Status == xanimation::ik_status::REACHED && m_PullNote.find("slid") == std::string::npos;
                 std::string Note = m_PullNote; for (const auto& [j, F] : m_AtLimit) Note += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                 if (pRes) { pRes->m_Poses.push_back({ bOK, Note }); if (!bOK) { pRes->m_bPass = false; pRes->m_Note = std::format("pose {} ({}) missed: {}", k + 1, P.m_BoneName, Note); } }
