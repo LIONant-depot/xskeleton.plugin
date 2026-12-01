@@ -330,6 +330,8 @@ namespace xskeleton_desc
         float           m_Twist     = 0;                    // degrees about the limb
         bool            m_bSwivel   = false;
         xmath::fvec3    m_Swivel    = { 0, 0, 0 };
+        bool            m_bRotate   = false;                            // a full rotation asked of the effector (the gizmo's Rotate on the held target), instead of the twist
+        xmath::fquat    m_Rotation  = xmath::fquat::fromIdentity();     // model space
 
         XPROPERTY_DEF
         ( "PoseCheckStep", pose_check_step
@@ -338,6 +340,8 @@ namespace xskeleton_desc
         , obj_member<"Twist",    &pose_check_step::m_Twist >
         , obj_member<"Swivel",   &pose_check_step::m_bSwivel >
         , obj_member<"SwivelAt", &pose_check_step::m_Swivel >
+        , obj_member<"Rotate",   &pose_check_step::m_bRotate >
+        , obj_member<"Rotation", &pose_check_step::m_Rotation >
         )
     };
     XPROPERTY_REG(pose_check_step)

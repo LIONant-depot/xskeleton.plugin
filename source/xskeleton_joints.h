@@ -159,8 +159,12 @@ namespace xskeleton_joints
         {
             std::string Pins;
             for (const auto& P : C.m_Pins) Pins += std::format("{}{}:{}:{} {} {}:{} {} {} {}", Pins.empty() ? "" : ";", Clean(P.m_BoneName), P.m_Mode, P.m_Position.m_X, P.m_Position.m_Y, P.m_Position.m_Z, P.m_Rotation.m_X, P.m_Rotation.m_Y, P.m_Rotation.m_Z, P.m_Rotation.m_W);
-            std::string Poses;      // (its poses: bone:x y z:twist:swivel x y z, ';' between - a 9th field; a test without poses has none)
-            for (const auto& P : C.m_Steps) Poses += std::format("{}{}:{} {} {}:{}:{} {} {} {}", Poses.empty() ? "" : ";", Clean(P.m_BoneName), P.m_Target.m_X, P.m_Target.m_Y, P.m_Target.m_Z, P.m_Twist, int(P.m_bSwivel), P.m_Swivel.m_X, P.m_Swivel.m_Y, P.m_Swivel.m_Z);
+            std::string Poses;      // (its poses: bone:x y z:twist:swivel x y z[:rotate x y z w], ';' between - a 9th field; a test without poses has none)
+            for (const auto& P : C.m_Steps)
+            {
+                Poses += std::format("{}{}:{} {} {}:{}:{} {} {} {}", Poses.empty() ? "" : ";", Clean(P.m_BoneName), P.m_Target.m_X, P.m_Target.m_Y, P.m_Target.m_Z, P.m_Twist, int(P.m_bSwivel), P.m_Swivel.m_X, P.m_Swivel.m_Y, P.m_Swivel.m_Z);
+                if (P.m_bRotate) Poses += std::format(":1 {} {} {} {}", P.m_Rotation.m_X, P.m_Rotation.m_Y, P.m_Rotation.m_Z, P.m_Rotation.m_W);      // (item 3: a full rotation; absent = none, as before)
+            }
             S += std::format("CHECK\t{}\t{}\t{} {} {}\t{}\t{} {} {} {}\t{}\t{}{}\n", Clean(C.m_Name), Clean(C.m_BoneName), C.m_Target.m_X, C.m_Target.m_Y, C.m_Target.m_Z, C.m_Twist
                             , int(C.m_bSwivel), C.m_Swivel.m_X, C.m_Swivel.m_Y, C.m_Swivel.m_Z, int(C.m_bPlantFeet), Pins, C.m_Steps.empty() ? std::string() : "\t" + Poses);
         }
@@ -203,9 +207,12 @@ namespace xskeleton_joints
                     const std::string One = F[8].substr(a, b - a); a = b + 1;
                     const auto c1 = One.find(':'), c2 = One.find(':', c1 + 1), c3 = One.find(':', c2 + 1);
                     if (c1 == std::string::npos || c2 == std::string::npos || c3 == std::string::npos) return false;
-                    const auto Tg = Nums(One.substr(c1 + 1, c2 - c1 - 1)), Tw2 = Nums(One.substr(c2 + 1, c3 - c2 - 1)), Sv = Nums(One.substr(c3 + 1));
-                    if (Tg.size() != 3 || Tw2.size() != 1 || Sv.size() != 4) return false;
-                    C.m_Steps.push_back({ One.substr(0, c1), { Tg[0], Tg[1], Tg[2] }, Tw2[0], Sv[0] != 0, { Sv[1], Sv[2], Sv[3] } });
+                    const auto c4 = One.find(':', c3 + 1);
+                    const auto Tg = Nums(One.substr(c1 + 1, c2 - c1 - 1)), Tw2 = Nums(One.substr(c2 + 1, c3 - c2 - 1)), Sv = Nums(One.substr(c3 + 1, c4 == std::string::npos ? std::string::npos : c4 - c3 - 1));
+                    const auto Ro = c4 == std::string::npos ? std::vector<float>{} : Nums(One.substr(c4 + 1));
+                    if (Tg.size() != 3 || Tw2.size() != 1 || Sv.size() != 4 || (c4 != std::string::npos && Ro.size() != 5)) return false;
+                    C.m_Steps.push_back({ One.substr(0, c1), { Tg[0], Tg[1], Tg[2] }, Tw2[0], Sv[0] != 0, { Sv[1], Sv[2], Sv[3] }, Ro.size() == 5 && Ro[0] != 0
+                                        , Ro.size() == 5 ? xmath::fquat(Ro[1], Ro[2], Ro[3], Ro[4]) : xmath::fquat::fromIdentity() });
                 }
                 Checks.push_back(std::move(C));
                 continue;

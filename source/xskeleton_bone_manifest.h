@@ -122,6 +122,9 @@ namespace xskeleton_desc
         };
         std::vector<joint_entry>   m_Joints   = {};
 
+        // R203: the bones the full-body IK leaves still (the descriptor's IKExclude, compiled names): an anim package's baked IK keys honour it
+        std::vector<std::string>   m_IKExclude = {};
+
         std::vector<bone_entry>    m_Bones    = {};   // final compiled bone order - index i matches xskeleton::skeleton::m_pBones[i]
         int                        m_NumBones = 0;
 
@@ -159,6 +162,7 @@ namespace xskeleton_desc
         , obj_member<"PostTransformTranslation",  &bone_manifest::m_PostTransformTranslation,  member_flags<flags::SHOW_READONLY> >
         , obj_member<"Masks",                     &bone_manifest::m_Masks,                     member_flags<flags::SHOW_READONLY> >
         , obj_member<"Joints",                    &bone_manifest::m_Joints,                    member_flags<flags::SHOW_READONLY> >
+        , obj_member<"IKExclude",                 &bone_manifest::m_IKExclude,                 member_flags<flags::SHOW_READONLY> >
         )
     };
     XPROPERTY_REG(bone_manifest)

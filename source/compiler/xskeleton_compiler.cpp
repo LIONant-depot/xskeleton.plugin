@@ -230,6 +230,11 @@ namespace xskeleton_compiler
             // xanim_package.plugin) that need to bind data to this exact layout without reading our
             // compiled binary - see xskeleton_bone_manifest.h and onCompile()'s AnimPackage.txt write.
             xskeleton_desc::merge::FillManifest(m_Descriptor, Bones, Hashes, m_BoneManifest);
+            m_BoneManifest.m_IKExclude.clear();     // R203: Exclude from IK, the bones that are here (a stale name is dropped with a warning)
+            for (const auto& X : m_Descriptor.m_IKExclude)
+                if (std::any_of(Bones.begin(), Bones.end(), [&](const auto& B) { return B.m_Name == X; })) m_BoneManifest.m_IKExclude.push_back(X);
+                else LogMessage(xresource_pipeline::msg_type::WARNING, std::format("Exclude from IK: no bone '{}' (ignored)", X));
+            if (!m_BoneManifest.m_IKExclude.empty()) LogMessage(xresource_pipeline::msg_type::INFO, std::format("Exclude from IK: {} bones the full-body IK leaves still", m_BoneManifest.m_IKExclude.size()));
 
             std::vector<std::uint16_t> LODCounts;
             BuildLODTable(Bones, LODCounts);

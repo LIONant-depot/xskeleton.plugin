@@ -443,7 +443,7 @@ namespace xskeleton_editor
         {
             m_hSetup = m_Parser.addOption("Setup", "Auto (guessed) or Custom (the list)", true, 1);
             m_hBody  = m_Parser.addOption("Body", "the bone that moves when the feet stay planted", false, 1);
-            m_hLimbs = m_Parser.addOption("Limbs", "one limb per line: Name|Start|End|Plant, Reach or None", false, 1);
+            m_hLimbs = m_Parser.addOption("Limbs", "one limb per line (or ';' between them): Name|Start|End|Plant, Reach or None", false, 1);
             m_hFrom  = m_Parser.addOption("From", "where the rows came from (a preset name); empty: typed by you", false, 1);
         }
         std::string Redo() noexcept override
@@ -453,6 +453,7 @@ namespace xskeleton_editor
             if (!xeditor::cmd_util::GetArg(m_Parser, m_hSetup, Setup)) return "SetLimbs: bad arguments";
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hBody, Body);
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hLimbs, Text);
+            std::ranges::replace(Text, ';', '\n');       // (';' also ends a limb: a console line cannot carry a newline)
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hFrom, From);
             xskeleton_desc::limb_setup S;
             if (xstrtool::findI(Setup, "auto") == 0) S = xskeleton_desc::limb_setup::AUTO; else if (xstrtool::findI(Setup, "custom") == 0) S = xskeleton_desc::limb_setup::CUSTOM; else return "SetLimbs: -Setup is Auto or Custom";
@@ -596,6 +597,7 @@ namespace xskeleton_editor
                     m_hPull = m_Parser.addOption("Pull", "\"dx dy dz\" metres (model space): the selected joint's effector pulled by that much, as the orange handle's drag (held after)", false, 1);
                     m_hSkinCheck = m_Parser.addOption("SkinCheck", "1: each PreviewSkin bone against its namesake bone as drawn: matched, worst and mean distance (cm)", false, 1);
                     m_hMoved       = m_Parser.addOption("Moved", "1: the bones the test pose turned from where the pull started (degrees, largest first)", false, 1);
+                    m_hRotate      = m_Parser.addOption("Rotate", "\"rx ry rz\": degrees about the model's X, Y, Z - the pulled effector asked to turn that much from where it is (the gizmo's Rotate on the held target); 0 clears it", false, 1);
                     m_hPullAxis    = m_Parser.addOption("PullAxis", "Free, X, Y or Z: the pull handle moves only along that model axis (through where the drag started)", false, 1);
                     m_hSaveCheck   = m_Parser.addOption("SaveCheck",   "<name>: the held test (pull, twist, swivel, feet, pins) saved in the skeleton; re-run after every limit edit", false, 1);
                     m_hDeleteCheck = m_Parser.addOption("DeleteCheck", "<name>", false, 1);
@@ -637,7 +639,7 @@ namespace xskeleton_editor
                 }
             }
             std::string Query() noexcept override { return m_Session.RunJoint(*this); }
-            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis, m_hMoved, m_hNextCheck, m_hAddPose, m_hSavePose, m_hDeletePose;
+            xcmdline::parser::handle m_hBone, m_hA, m_hB, m_hC, m_hD, m_hE, m_hF, m_hG, m_hH, m_hI, m_hMirror, m_hForce, m_hPull, m_hSkinCheck, m_hSwivel, m_hPin, m_hUnpin, m_hSaveCheck, m_hDeleteCheck, m_hRunChecks, m_hLoadCheck, m_hPullAxis, m_hMoved, m_hNextCheck, m_hAddPose, m_hSavePose, m_hDeletePose, m_hRotate;
         };
         joint_cmd                                               m_JointsInfo, m_JointSet, m_JointReset, m_JointMirror, m_JointReview, m_JointLimitsMode, m_JointsView, m_JointAnalyze, m_JointApplyFit;
 
@@ -807,6 +809,8 @@ namespace xskeleton_editor
         std::vector<check_result>                               m_CheckRes; bool m_bChecksStale = true; std::string m_CheckJointState;     // (the saved test poses' last run, and the joint state it ran on)      // any body part held while another is pulled (the inventory's gap 2; HumanIK pins T/R/TR)
         bool                                                    m_bSwivel = false, m_bSwiveling = false, m_bSwivelHover = false;     // the elbow/knee handle (the inventory's first gap: every competitor has a pole)
         xmath::fvec3                                            m_SwivelTargetView{}, m_SwivelPlane{};
+        bool                                                    m_bPullRot = false;         // a full rotation asked of the pulled effector (the gizmo's Rotate on the held target; item 3, Tomas 2026-12-01)
+        xmath::fquat                                            m_PullRot = xmath::fquat::fromIdentity();     // (model space; the twist is not used while it is on)
         float                                                   m_PullTwist = 0;            // the pull handle's twist about the limb (radians; 0: position only) - its ring (Tomas 2026-11-28: "the IK handle has no concept of twisting")
         bool                                                    m_bTwisting = false, m_bTwistHover = false; float m_TwistLastA = 0;
         std::vector<int>                                        m_FeetCache; int m_FeetHips = -1; std::size_t m_FeetFor = 0;     // (the feet found for this skeleton: PullFeet)
@@ -1259,7 +1263,7 @@ namespace xskeleton_editor
             {
                 std::string On, Reset; GetArg(Cmd.m_Parser, Cmd.m_hA, On); GetArg(Cmd.m_Parser, Cmd.m_hB, Reset);
                 if (!On.empty()) { m_bJointsMode = On == "1" || On == "true"; if (m_bJointsMode) EnterJoints(); else LeaveJoints(); }
-                if (Reset == "1" || Reset == "true") { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
+                if (Reset == "1" || Reset == "true") { m_PullTwist = 0; m_bPullRot = false; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }     // (as the panel's Reset pose)
                 const int b = SelectedJoint();
                 std::string Filter, Inc, Fr, FrA, Chk, Asym, Said;
                 GetArg(Cmd.m_Parser, Cmd.m_hC, Filter); GetArg(Cmd.m_Parser, Cmd.m_hD, Inc); GetArg(Cmd.m_Parser, Cmd.m_hE, Fr); GetArg(Cmd.m_Parser, Cmd.m_hF, FrA); GetArg(Cmd.m_Parser, Cmd.m_hG, Chk); GetArg(Cmd.m_Parser, Cmd.m_hMirror, Asym);
@@ -1355,6 +1359,24 @@ namespace xskeleton_editor
                             const float S = ViewScale();
                             if (!m_bPullHeld) { m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_PullPlane = m_PullTargetView = BeginPullBase(S); }
                             m_PullTwist = std::clamp(std::strtof(Tw.c_str(), nullptr), -175.0f, 175.0f) * 0.017453293f;
+                            SolvePull(S); m_bPullHeld = true;
+                            Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
+                        }
+                    }
+                    std::string Ro; GetArg(Cmd.m_Parser, Cmd.m_hRotate, Ro);
+                    if (!Ro.empty())
+                    {
+                        float d[3] = {};
+                        const int n = std::sscanf(Ro.c_str(), "%f %f %f", &d[0], &d[1], &d[2]);
+                        if (b < 0 || (!m_bPullHeld && ((m_PullEff = FirstChild(b)) < 0 || m_PullEff >= int(m_FrozenView.size())))) Said = "Rotate: select a joint with a child (and let the view draw)";
+                        else if (n == 1 && d[0] == 0) { m_bPullRot = false; if (m_bPullHeld) SolvePull(ViewScale()); Said = "no rotation; " + m_PullNote; }
+                        else if (n != 3) Said = "Rotate: \"rx ry rz\" degrees, or 0";
+                        else
+                        {
+                            const float S = ViewScale();
+                            if (!m_bPullHeld) { m_PullBone = b; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); m_PullPlane = m_PullTargetView = BeginPullBase(S); }
+                            const auto Q = xanimation::details::AxisAngle(xmath::fvec3(0, 0, 1), d[2] * 0.017453293f) * xanimation::details::AxisAngle(xmath::fvec3(0, 1, 0), d[1] * 0.017453293f) * xanimation::details::AxisAngle(xmath::fvec3(1, 0, 0), d[0] * 0.017453293f);
+                            m_PullRot = (Q * PullEffRotation()).NormalizeCopy(); m_bPullRot = true; m_PullTwist = 0;
                             SolvePull(S); m_bPullHeld = true;
                             Said = m_PullNote; for (const auto& [j, F] : m_AtLimit) Said += std::format("; {} {}", m_JNames[std::size_t(j)], F);
                         }
@@ -1954,7 +1976,23 @@ namespace xskeleton_editor
             // The gizmo (W E R) on the descriptor's PreTransform, before the view's button: while it is hovered a Dummy stands in for the button
             // (the camera and the keys still work, a click is the gizmo's, not a pick), and only its drag keeps the camera out
             bool bGizmo = false;
-            if (auto* pDesc = Desc(); pDesc && m_bReady && pWindow && Skeleton())
+            namespace tg = xeditor::transform_gizmo;
+            if (m_bJointsMode && m_bPullHeld && m_PullEff >= 0 && m_PullEff < int(m_FrozenView.size()) && m_Gizmo.m_Tool >= tg::TOOL_MOVE)
+            {   // item 3 (Tomas 2026-12-01, "T and R"): in a test pose the view's gizmo is the held target's - W moves it, E turns it (and R:
+                // a target has no scale, so R turns it too): a full rotation asked of the bone, solved like the twist (limits, pins kept)
+                GizmoLayer.m_S.m_Splitter.SetCurrentChannel(&GizmoLayer.m_DL, 1);
+                xmath::fmat4 M(xmath::fvec3(1, 1, 1), m_bPullRot ? m_PullRot : PullEffRotation(), m_PullTargetView);
+                const auto R = tg::Manipulate(m_Gizmo, m_Scene.m_View, Min, Avail, M);
+                GizmoLayer.m_S.m_Splitter.SetCurrentChannel(&GizmoLayer.m_DL, 0);
+                if (R.m_bChanged)
+                {
+                    if (m_Gizmo.m_Tool == tg::TOOL_MOVE) m_PullPlane = m_PullTargetView = M.ExtractPosition();
+                    else { m_PullRot = M.ExtractRotation().NormalizeSafeCopy(); m_bPullRot = true; m_PullTwist = 0; }
+                    SolvePull(ViewScale());
+                }
+                bGizmo = R.m_bInteracting;
+            }
+            else if (auto* pDesc = Desc(); pDesc && m_bReady && pWindow && Skeleton())
             {
                 const float S = ViewScale();
                 bGizmo = xeditor::transform_gizmo::Run(m_Gizmo, *this, GizmoLayer, m_Scene.m_View, Min, Avail, xeditor::transform_gizmo::TargetOf(pDesc->m_PreTransform)
@@ -2161,7 +2199,7 @@ namespace xskeleton_editor
             const int b = SelectedJoint();
             if (b < 0 || m_PullEff < 0) return;
             m_bPulling  = true;
-            if (!m_bPullHeld) { m_PullBone = b; m_PullTwist = 0; m_bSwivel = false; }      // (a held pull keeps its chain and its twist: the joint selected now is the one being fixed, not the one pulled)
+            if (!m_bPullHeld) { m_PullBone = b; m_PullTwist = 0; m_bPullRot = false; m_bSwivel = false; }      // (a held pull keeps its chain and its twist: the joint selected now is the one being fixed, not the one pulled)
             // Include this pose: only that joint's limit is lifted, every other joint keeps its own
             if (m_bJInclude && m_JIncludeBone >= 0 && m_JIncludeBone < int(m_JointRes.m_Limits.size()))
             {
@@ -2212,6 +2250,14 @@ namespace xskeleton_editor
             return n ? std::format("{} pin(s) removed", n) : std::string("no pin there");
         }
 
+        // the pulled effector's rotation now (model space): the test pose when there is one, else the rest
+        xmath::fquat PullEffRotation() const noexcept
+        {
+            if (m_PullEff < 0) return xmath::fquat::fromIdentity();
+            std::vector<xmath::fquat> R; std::vector<xmath::fvec3> P;
+            xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_bTestPose && m_TestPose.count() == int(m_JParents.size()) ? m_TestPose : m_JRest, R, P);
+            return m_PullEff < int(R.size()) ? R[std::size_t(m_PullEff)] : xmath::fquat::fromIdentity();
+        }
         // the held test as a saved test pose (model space: the view's offsets turned back)
         // the held pull as one pose of a test (model space): false when nothing is pulled
         bool CapturePose(xskeleton_desc::pose_check_step& P) noexcept
@@ -2227,6 +2273,7 @@ namespace xskeleton_editor
             xanimation::details::WorldRP(xanimation::skeleton_view{ m_JParents }, m_bTestPose ? m_TestPose : m_JRest, Rn, Pn);
             P.m_Target = Pn[std::size_t(m_PullEff)];
             P.m_Twist = m_PullTwist * 57.29578f; P.m_bSwivel = m_bSwivel;
+            P.m_bRotate = m_bPullRot; P.m_Rotation = m_bPullRot ? Rn[std::size_t(m_PullEff)] : xmath::fquat::fromIdentity();     // (where it got to, as the position)
             P.m_Swivel = m_bSwivel ? Pn[std::size_t(m_PullBone)] : Pr[m_PullBone] + (m_SwivelTargetView - m_FrozenView[m_PullBone]) * (1.0f / S);
             return true;
         }
@@ -2263,7 +2310,7 @@ namespace xskeleton_editor
                 m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
                 const xmath::fvec3 From = BeginPullBase(S);
                 const xmath::fvec3 Goal = m_FrozenView[e] + (P.m_Target - Pr[e]) * S;
-                m_PullTwist = P.m_Twist / 57.29578f; m_bSwivel = P.m_bSwivel; m_SwivelTargetView = m_FrozenView[b] + (P.m_Swivel - Pr[b]) * S;
+                m_PullTwist = P.m_Twist / 57.29578f; m_bPullRot = P.m_bRotate; m_PullRot = P.m_Rotation; m_bSwivel = P.m_bSwivel; m_SwivelTargetView = m_FrozenView[b] + (P.m_Swivel - Pr[b]) * S;
                 // replayed as it was built - a drag: the target moves there in small steps, each solved from the last answer (one jump to a far
                 // point with pins on can settle in a worse bend and miss a pose the person reached; Tomas 2026-11-30)
                 constexpr int nSteps = 12;
@@ -2274,7 +2321,7 @@ namespace xskeleton_editor
                 if (pRes) { pRes->m_Poses.push_back({ bOK, Note }); if (!bOK) { pRes->m_bPass = false; pRes->m_Note = std::format("pose {} ({}) missed: {}", k + 1, P.m_BoneName, Note); } }
                 if (!bOK || k + 1 == Poses.size()) break;
                 std::erase_if(m_Pins, [&](const pull_pin& X) { return X.m_Bone == e; });
-                m_Pins.push_back({ e, 1, P.m_Target, xmath::fquat::fromIdentity() });      // (reached: held there - its position - while the next pose is solved)
+                m_Pins.push_back({ e, P.m_bRotate ? 3 : 1, P.m_Target, P.m_Rotation });      // (reached: held there - its position, and its rotation when it asked one - while the next pose is solved)
             }
             if (pRes && pRes->m_bPass) pRes->m_Note = std::format("{} pose(s) reached; {}", Poses.size(), m_PullNote);
             return true;
@@ -2286,7 +2333,7 @@ namespace xskeleton_editor
             m_CheckRes.clear(); m_bChecksStale = false;
             if (!pDesc || pDesc->m_PoseChecks.empty() || m_FrozenView.empty()) return;
             m_CheckJointState = xskeleton_joints::JointState(*pDesc);
-            const auto Keep = std::make_tuple(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase);
+            const auto Keep = std::make_tuple(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bPullRot, m_PullRot, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase);
             for (const auto& C : pDesc->m_PoseChecks)
             {
                 check_result Rz;
@@ -2294,7 +2341,7 @@ namespace xskeleton_editor
                 else if (!ApplyCheck(C, &Rz)) { Rz = {}; Rz.m_Note = "its bones are gone"; }
                 m_CheckRes.push_back(std::move(Rz));
             }
-            std::tie(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase) = Keep;
+            std::tie(m_PullBone, m_PullEff, m_PullTargetView, m_PullPlane, m_PullTwist, m_bPullRot, m_PullRot, m_bSwivel, m_SwivelTargetView, m_bPlantFeet, m_Pins, m_TestPose, m_bTestPose, m_bPullHeld, m_PullNote, m_PullRep, m_AtLimit, m_PullBase) = Keep;
             m_Ik.Setup(m_JParents, m_JointRes.m_Limits);
         }
         std::string SaveCheck(std::string Name) noexcept
@@ -2307,7 +2354,7 @@ namespace xskeleton_editor
             const auto Err = CommitJointEdit("New test " + Name, [&](desc& D) { std::erase_if(D.m_PoseChecks, [&](const auto& X) { return X.m_Name == Name; }); D.m_PoseChecks.push_back(C); return std::string{}; });
             m_bChecksStale = true;
             if (!Err.empty()) return "New test: " + Err;
-            return bPose ? "saved test " + Name + "; " + PinBone(m_PullEff, 1) : "saved test " + Name + " (empty: pull a bone, then Add pose)";      // (the pose just added is pinned at once - its position - so the next pull holds it; Tomas 2026-11-30)
+            return bPose ? "saved test " + Name + "; " + PinBone(m_PullEff, m_bPullRot ? 3 : 1) : "saved test " + Name + " (empty: pull a bone, then Add pose)";      // (the pose just added is pinned at once - its position - so the next pull holds it; Tomas 2026-11-30)
         }
         // a test's poses: Op 0 add (the held pull becomes its next pose), 1 save over pose k, 2 delete pose k (k from 1)
         std::string EditPose(std::string Name, int k, int Op) noexcept
@@ -2325,7 +2372,7 @@ namespace xskeleton_editor
                 return std::string{};
             });
             m_bChecksStale = true;
-            if (Err.empty() && Op == 0) return std::format("{}: pose added; {}", Name, PinBone(m_PullEff, 1));      // (added: pinned at once, its position; the user unpins it the usual way - Tomas 2026-11-30)
+            if (Err.empty() && Op == 0) return std::format("{}: pose added; {}", Name, PinBone(m_PullEff, m_bPullRot ? 3 : 1));      // (added: pinned at once, its position; the user unpins it the usual way - Tomas 2026-11-30)
             return Err.empty() ? std::format("{}: pose {}", Name, Op == 1 ? "saved" : "deleted") : "Pose: " + Err;
         }
         std::string DeleteCheck(std::string Name) noexcept      // (a copy: the caller may pass the name of the test it erases - a dangling reference crashed the trashcan, Tomas 2026-11-30)
@@ -2426,6 +2473,12 @@ namespace xskeleton_editor
                 T.m_bHard = true; bTwist = true;
                 W[m_PullEff] = 1;
             }
+            if (m_bPullRot && m_JParents[m_PullEff] >= 0)
+            {   // a full rotation (the gizmo's Rotate): the same soft goal under a hard position as the twist, toward any rotation
+                Tw.m_Bone = m_PullEff; Tw.m_bOrientation = true; Tw.m_Orientation = m_PullRot;
+                T.m_bHard = true; bTwist = true;
+                W[m_PullEff] = 1;
+            }
             std::vector<ik_task> Tk{ T }; body_ik_settings St;
             const int iTwist = bTwist ? 1 : -1;
             if (bTwist) Tk.push_back(Tw);
@@ -2458,6 +2511,25 @@ namespace xskeleton_editor
                     if (a > 3.14159265f) a -= 6.2831853f; else if (a < -3.14159265f) a += 6.2831853f;
                     return a;
                 };
+                const auto RotNow = [&](const xanimation::pose& P) { std::vector<xmath::fquat> Rc; std::vector<xmath::fvec3> Pc; details::WorldRP(skeleton_view{ m_JParents }, P, Rc, Pc); return Rc[m_PullEff]; };
+                const auto Angle  = [](const xmath::fquat& A, const xmath::fquat& B) { return 2.0f * std::acos(std::min(1.0f, std::abs(xmath::fquat::Dot(A, B)))); };
+                if (m_bPullRot)
+                {   // the rotation in steps of at most 45 deg (as the twist): from where the bone is toward the rotation asked
+                    auto Now = RotNow(m_TestPose.m_Rotation.size() == m_PullBase.m_Rotation.size() ? m_TestPose : m_PullBase);
+                    for (int k = 0; k < 8; ++k)
+                    {
+                        const float a = Angle(Now, m_PullRot);
+                        Tk[std::size_t(iTwist)].m_Orientation = xmath::fquat::Slerp(Now, m_PullRot, a > 0.785f ? 0.785f / a : 1.0f).NormalizeCopy();
+                        m_Ik.SolveSeeded(m_PullBase, m_TestPose, W, Tk, Rep, m_TestPose, St);
+                        const auto After = RotNow(m_TestPose);
+                        const bool bDone = Angle(After, m_PullRot) < 0.0175f, bStuck = Angle(After, Now) < 0.0087f;
+                        Now = After;
+                        if (bDone || bStuck) break;
+                    }
+                    Rep[std::size_t(iTwist)].m_AngMiss = Angle(Now, m_PullRot);
+                }
+                else
+                {
                 float Now = TwistNow(m_TestPose.m_Rotation.size() == m_PullBase.m_Rotation.size() ? m_TestPose : m_PullBase);
                 for (int k = 0; k < 8; ++k)
                 {
@@ -2470,11 +2542,13 @@ namespace xskeleton_editor
                     if (bDone || bStuck) break;
                 }
                 Rep[std::size_t(iTwist)].m_AngMiss = std::abs(m_PullTwist - Now);      // (against the twist asked, not the last step)
+                }
             }
             m_PullRep = Rep[0];
             m_bTestPose = true;
             m_PullNote = m_PullRep.m_Status == ik_status::REACHED ? std::string("Target reached") : std::format("Target not reached - {:.1f} cm short ({})", m_PullRep.m_PosMiss * 100.0f, PullReason(m_PullRep, W));
-            if (bTwist) m_PullNote += Rep[1].m_AngMiss < 0.0175f ? std::format("; twist {:.0f} deg", m_PullTwist * 57.29578f) : std::format("; twist {:.0f} deg, {:.0f} deg short (the limits stop it)", m_PullTwist * 57.29578f, Rep[1].m_AngMiss * 57.29578f);
+            if (bTwist && m_bPullRot) m_PullNote += Rep[1].m_AngMiss < 0.0175f ? std::string("; rotation reached") : std::format("; rotation {:.0f} deg short (the limits stop it)", Rep[1].m_AngMiss * 57.29578f);
+            else if (bTwist) m_PullNote += Rep[1].m_AngMiss < 0.0175f ? std::format("; twist {:.0f} deg", m_PullTwist * 57.29578f) : std::format("; twist {:.0f} deg, {:.0f} deg short (the limits stop it)", m_PullTwist * 57.29578f, Rep[1].m_AngMiss * 57.29578f);
             if (iSwivel >= 0)
             {   // how far the elbow/knee actually swung (it moves on a circle about the limb's line; the limits may stop it)
                 std::vector<xmath::fquat> Ra; std::vector<xmath::fvec3> Pa, Pb0;
@@ -3488,7 +3562,7 @@ namespace xskeleton_editor
                 pDraw->AddCircleFilled(Kn, bHot ? 7.0f : 5.5f, Mg); pDraw->AddCircle(Kn, bHot ? 7.0f : 5.5f, IM_COL32(20, 20, 20, 255), 0, 1.5f);
                 if (m_CProps.m_Test.m_bShowLabels) pDraw->AddText(ImVec2(Hs.x + 42, Hs.y + 2), Mg, std::abs(m_PullTwist) > 1e-4f ? std::format("twist {:.0f} deg", m_PullTwist * 57.29578f).c_str() : "twist");
                 if (m_bTwistHover) Text(ImVec2(Mouse.x + 14, Mouse.y + 12), IM_COL32(255, 255, 255, 255), "drag round: twist the hand about the limb\ndouble-click: no twist");
-                if (m_bTwistHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bPullHeld) { m_PullTwist = 0; m_bTwisting = false; SolvePull(Scale); }
+                if (m_bTwistHover && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_bPullHeld) { m_PullTwist = 0; m_bPullRot = false; m_bTwisting = false; SolvePull(Scale); }
                 if (m_bTwisting)
                 {
                     if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
@@ -3496,7 +3570,7 @@ namespace xskeleton_editor
                         const float a = std::atan2(dy, dx);
                         float da = a - m_TwistLastA; if (da > 3.14159265f) da -= 6.2831853f; else if (da < -3.14159265f) da += 6.2831853f;
                         m_TwistLastA = a;
-                        m_PullTwist = std::clamp(m_PullTwist + da * Facing, -3.054326f, 3.054326f);      // (+-175 deg: past 180 the same rotation is the other way round - the target flipped sides)
+                        m_PullTwist = std::clamp(m_PullTwist + da * Facing, -3.054326f, 3.054326f); m_bPullRot = false;      // (the ring: a twist about the limb again, not the gizmo's rotation)      // (+-175 deg: past 180 the same rotation is the other way round - the target flipped sides)
                         if (std::abs(da) > 1e-5f) SolvePull(Scale);
                     }
                     else { m_bTwisting = false; m_Ik.Setup(m_JParents, m_JointRes.m_Limits); }
@@ -3701,7 +3775,7 @@ namespace xskeleton_editor
                 m_JointMsg = std::any_of(m_Pins.begin(), m_Pins.end(), [&](const pull_pin& X) { return X.m_Bone == bs; }) ? UnpinBone(bs) : PinBone(bs, m_PinMode);
             }
             if (std::exchange(T.m_bClearPins, false)) m_JointMsg = UnpinBone(-1);
-            if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
+            if (std::exchange(T.m_bReset, false)) { m_PullTwist = 0; m_bPullRot = false; m_bSwivel = false; m_bTestPose = m_bPullHeld = m_bPullResolve = false; m_PullNote.clear(); m_AtLimit.clear(); }
             for (auto* pList : { &T.m_Pins, &T.m_AtStop }) for (auto& R : *pList) if (std::exchange(R.m_bA, false) && R.m_Bone >= 0) Select(R.m_Bone, false, false);
             for (auto& R : T.m_Pins) if (std::exchange(R.m_bB, false) && R.m_Bone >= 0) { m_JointMsg = UnpinBone(R.m_Bone); break; }
         }
@@ -3924,6 +3998,28 @@ namespace xskeleton_editor
                 if (ImGui::MenuItem(std::format("Mirror {} to the other side", L[i].m_Name).c_str(), nullptr, false, bOK)) { auto V = L; V.push_back({ .m_Name = Name, .m_Start = Nm[std::size_t(ms)], .m_End = Nm[std::size_t(me)], .m_Use = L[i].m_Use }); Set(Body, V); }
                 if (!bOK && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("%s", bThere ? "the other side already has it" : "no bone on the other side matches by name");
             }
+            const auto G = GuessLimbs();
+            for (std::size_t i = 0; i < L.size(); ++i)
+            {   // the limb's use and its reset to the guess (were the IK tab's per-limb fields; item 5: limbs are edited on the bones)
+                int s0 = -1, e0 = -1; for (std::size_t k = 0; k < Nm.size(); ++k) { if (Nm[k] == L[i].m_Start) s0 = int(k); if (Nm[k] == L[i].m_End) e0 = int(k); }
+                if (s0 < 0 || e0 < 0 || !Under(s0, iBone) || !Under(iBone, e0)) continue;
+                if (ImGui::BeginMenu(std::format("{}: use", L[i].m_Name).c_str()))
+                {
+                    for (const auto& [U, pName, pHint] : { std::tuple{ xskeleton_desc::limb_use::PLANT, "Plant", "the end stays on the ground (foot IK in Play, Feet planted here)" }
+                                                         , std::tuple{ xskeleton_desc::limb_use::REACH, "Reach", "the end goes to targets (a hand)" }
+                                                         , std::tuple{ xskeleton_desc::limb_use::NONE, "None", "no IK on this limb" } })
+                    {
+                        if (ImGui::MenuItem(pName, nullptr, L[i].m_Use == U) && L[i].m_Use != U) { auto V = L; V[i].m_Use = U; Set(Body, V); }
+                        if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", pHint);
+                    }
+                    ImGui::EndMenu();
+                }
+                const xskeleton_desc::limb* pG = nullptr;
+                for (const auto& O : G.m_Limbs) if (O.m_Name == L[i].m_Name) pG = &O;
+                const bool bDiff = pG && (pG->m_Start != L[i].m_Start || pG->m_End != L[i].m_End || pG->m_Use != L[i].m_Use);
+                if (ImGui::MenuItem(std::format("Reset {} to the guess", L[i].m_Name).c_str(), nullptr, false, bDiff)) { auto V = L; V[i] = *pG; Set(Body, V); }
+                if (!bDiff && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("%s", pG ? "it is already what Try your best gives" : "Try your best has no limb by this name");
+            }
             for (std::size_t i = 0; i < L.size(); ++i)
             {   // Select its bones (Tomas: "Select its bones should be in the pull down menu of the IK in the hierarchy")
                 int s0 = -1, e0 = -1; for (std::size_t k = 0; k < Nm.size(); ++k) { if (Nm[k] == L[i].m_Start) s0 = int(k); if (Nm[k] == L[i].m_End) e0 = int(k); }
@@ -3988,40 +4084,9 @@ namespace xskeleton_editor
                     for (const auto& L : B.m_Rig.m_Legs) Shown.push_back({ .m_Name = std::format("Leg {}", Shown.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
                 }
             }
-            const auto Idx = [&](const std::string& N) { for (std::size_t i = 0; i < Nm.size(); ++i) if (Nm[i] == N) return int(i); return -1; };
-            const auto GuessRow = [&](const xskeleton_desc::limb& L, std::size_t i) -> const xskeleton_desc::limb*
-            {
-                for (const auto& G : Guess.m_Limbs) if (G.m_Name == L.m_Name) return &G;
-                return i < Guess.m_Limbs.size() ? &Guess.m_Limbs[i] : nullptr;
-            };
             m_IK.m_Setup = pD->m_LimbSetup; m_IK.m_Body = Body;
             m_IK.m_Origin = bAuto ? std::string("guessed at every compile (Auto)") : pD->m_LimbsFrom.empty() ? std::string("your list") : pD->m_LimbsFrom;
-            m_IK.m_Limbs.resize(Shown.size());
-            for (std::size_t i = 0; i < Shown.size(); ++i)
-            {
-                const auto& L = Shown[i]; auto& R = m_IK.m_Limbs[i];
-                R.m_Name = L.m_Name; R.m_Start = L.m_Start; R.m_End = L.m_End; R.m_Use = L.m_Use; R.m_bReset = false;
-                // the chain, Start to End, as the hierarchy has it
-                const int s = Idx(L.m_Start), e = Idx(L.m_End);
-                std::vector<int> C; for (int b = e; b >= 0; b = Pa[std::size_t(b)]) { C.push_back(b); if (b == s) break; }
-                if (s < 0 || e < 0) R.m_Chain = std::format("'{}' is not a bone here", s < 0 ? L.m_Start : L.m_End);
-                else if (C.back() != s) R.m_Chain = std::format("{} is not under {}", L.m_End, L.m_Start);
-                else { R.m_Chain.clear(); for (auto It = C.rbegin(); It != C.rend(); ++It) R.m_Chain += (R.m_Chain.empty() ? "" : " > ") + Nm[std::size_t(*It)]; }
-                R.m_Bones = (s >= 0 && e >= 0 && C.back() == s) ? C : std::vector<int>{};
-                // the guess / the preset, or yours
-                const auto* pG = GuessRow(L, i);
-                const bool bSame = pG && pG->m_Start == L.m_Start && pG->m_End == L.m_End && pG->m_Use == L.m_Use;
-                R.m_bYours = !bAuto && !bSame && pG;
-                R.m_Source = bAuto ? "guessed (Auto)" : bSame ? (Guess.m_From.starts_with("Try your best") ? "the guess" : "the preset") : "set by you";
-                // what uses it
-                if (L.m_Use == xskeleton_desc::limb_use::NONE) R.m_Status = "nothing (Use: None)";
-                else if (L.m_Use == xskeleton_desc::limb_use::REACH) R.m_Status = "stored; dragging it in the editor and goals in Play come next";
-                else
-                {
-                    const bool bUsed = e >= 0 && std::any_of(B.m_Rig.m_Legs.begin(), B.m_Rig.m_Legs.end(), [&](const auto& G) { return G.m_Foot == e; });
-                    R.m_Status = bUsed ? "foot IK and Feet planted" : "not used: see Problems";
-                }
-            }
+            m_IK.m_Origin += std::format(" - {} limbs, edited on the Bone Hierarchy (its IK column and right-click IK menu)", Shown.size());     // (item 5, Tomas 2026-12-01: no per-limb field block)
             m_IK.m_Problems.clear(); for (const auto& W : B.m_Why) m_IK.m_Problems += (m_IK.m_Problems.empty() ? "" : "; ") + W;
             if (!bRig) m_IK.m_Problems = "(compile the skeleton first)"; else if (m_IK.m_Problems.empty()) m_IK.m_Problems = "none";
             // Try your best: only when it would change something (R194: an action that cannot work is disabled, with the reason)
@@ -4035,21 +4100,10 @@ namespace xskeleton_editor
 
 
             if (std::exchange(m_IK.m_bTry, false)) { (void)TryYourBestLimbs(); return; }
-            const auto From = [&] { const auto& F = pD->m_LimbsFrom; return bAuto ? std::string("modified from the Auto guess") : F.empty() || F.starts_with("modified from ") ? F : "modified from " + F; };
-            std::vector<xskeleton_desc::limb> L; L.reserve(m_IK.m_Limbs.size());
-            bool bReset = false;
-            for (std::size_t i = 0; i < m_IK.m_Limbs.size(); ++i)
-            {
-                auto& R = m_IK.m_Limbs[i];
-                xskeleton_desc::limb E{ .m_Name = R.m_Name, .m_Start = R.m_Start, .m_End = R.m_End, .m_Use = R.m_Use };
-                if (std::exchange(R.m_bReset, false)) if (const auto* pG = GuessRow(E, i)) { E = *pG; bReset = true; }
-                if (std::exchange(R.m_bSelect, false) && !R.m_Bones.empty()) m_Selected = std::set<int>(R.m_Bones.begin(), R.m_Bones.end());      // (the tree and the view follow)
-                L.push_back(std::move(E));
-            }
             if (m_IK.m_Setup != pD->m_LimbSetup)
                 (void)SetLimbs(m_IK.m_Setup, Body, m_IK.m_Setup == xskeleton_desc::limb_setup::CUSTOM ? Shown : pD->m_Limbs, bAuto ? std::string("written down from the Auto guess") : pD->m_LimbsFrom);
-            else if (bReset || m_IK.m_Body != Body || LimbsText(L) != LimbsText(Shown))
-                (void)SetLimbs(xskeleton_desc::limb_setup::CUSTOM, m_IK.m_Body, L, From());
+            else if (m_IK.m_Body != Body)
+                (void)SetLimbs(xskeleton_desc::limb_setup::CUSTOM, m_IK.m_Body, Shown, bAuto ? std::string("modified from the Auto guess") : pD->m_LimbsFrom.empty() || pD->m_LimbsFrom.starts_with("modified from ") ? pD->m_LimbsFrom : "modified from " + pD->m_LimbsFrom);
         }
 
         void RenderConstraintsPanel() noexcept
