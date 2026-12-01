@@ -266,7 +266,20 @@ namespace xskeleton_joints
     inline body_rig ResolveBodyRig(const xskeleton_desc::descriptor& D, const xanimation::skeleton_view& SV, std::span<const std::string_view> Names, const xanimation::pose& Rest)
     {
         body_rig B; B.m_Roles = xanimation::BodyRoles(SV, Names, Rest);
-        if (D.m_LimbSetup != xskeleton_desc::limb_setup::CUSTOM) { B.m_Rig = xanimation::FindWarpRig(SV, B.m_Roles, &Rest); return B; }
+        if (D.m_LimbSetup != xskeleton_desc::limb_setup::CUSTOM)
+        {
+            B.m_Rig = xanimation::FindWarpRig(SV, B.m_Roles, &Rest);
+            // the guess (arms that stand on the ground, legs by shape) written into the roles: the compiled roles are the whole answer, so Play
+            // (xanimation::MakeSkeleton) does not guess again - it re-guessed from the rest pose and put back an arm a Custom list had left
+            // out (gate 3, ren's right hand planted in Play, 2026-12-01)
+            for (const auto& L : B.m_Rig.m_Legs)
+            {
+                B.m_Roles[std::size_t(L.m_Thigh)] = std::uint8_t(xanimation::bone_slot::THIGH);
+                B.m_Roles[std::size_t(L.m_Calf)]  = std::uint8_t(xanimation::bone_slot::CALF);
+                B.m_Roles[std::size_t(L.m_Foot)]  = std::uint8_t(xanimation::bone_slot::FOOT);
+            }
+            return B;
+        }
         std::vector<xanimation::limb_def> L; L.reserve(D.m_Limbs.size());
         for (const auto& E : D.m_Limbs) L.push_back({ E.m_Start, E.m_End, E.m_Use == xskeleton_desc::limb_use::PLANT });
         B.m_Why = xanimation::ApplyLimbs(B.m_Roles, SV, Names, D.m_BodyBone, L);
