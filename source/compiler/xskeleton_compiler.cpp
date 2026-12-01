@@ -332,13 +332,13 @@ namespace xskeleton_compiler
             {
                 m_FinalSkeleton.m_nRoles = static_cast<std::uint16_t>(N);
                 m_FinalSkeleton.m_pRoles = new std::uint8_t[N];
-                std::copy(Roles.begin(), Roles.end(), m_FinalSkeleton.m_pRoles);
+                std::copy(Roles.begin(), Roles.end(), m_FinalSkeleton.m_pRoles); m_BoneManifest.m_Roles.assign(Roles.begin(), Roles.end());     // (the anim package's compiler reads the same roles)
                 LogMessage(xresource_pipeline::msg_type::INFO, "Body roles: no legs (a legless body); the head and spine roles kept for the look-at, lean and springs");
                 return;
             }
             m_FinalSkeleton.m_nRoles = static_cast<std::uint16_t>(N);
             m_FinalSkeleton.m_pRoles = new std::uint8_t[N];
-            std::copy(Roles.begin(), Roles.end(), m_FinalSkeleton.m_pRoles);
+            std::copy(Roles.begin(), Roles.end(), m_FinalSkeleton.m_pRoles); m_BoneManifest.m_Roles.assign(Roles.begin(), Roles.end());     // (the anim package's compiler reads the same roles)
             std::string Legs; for (const auto& L : Rig.m_Legs) Legs += std::format(" {}>{}>{}", Names[L.m_Thigh], Names[L.m_Calf], Names[L.m_Foot]);
             LogMessage(xresource_pipeline::msg_type::INFO, std::format("Body roles: hips {}, {} legs:{}; {} spine bones", Names[Rig.m_Hips], Rig.m_Legs.size(), Legs, Rig.m_Spine.size()));
         }

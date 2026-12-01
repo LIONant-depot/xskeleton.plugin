@@ -125,6 +125,10 @@ namespace xskeleton_desc
         // R203: the bones the full-body IK leaves still (the descriptor's IKExclude, compiled names): an anim package's baked IK keys honour it
         std::vector<std::string>   m_IKExclude = {};
 
+        // The compiled body roles (xanimation::bone_slot per bone, index i = bone i; empty: the skeleton has none): ResolveBodyRig's answer -
+        // the guess or the Custom limb list - so an anim package's compiler uses the same legs and arms as the skeleton editor and Play
+        std::vector<int>           m_Roles = {};
+
         std::vector<bone_entry>    m_Bones    = {};   // final compiled bone order - index i matches xskeleton::skeleton::m_pBones[i]
         int                        m_NumBones = 0;
 
@@ -163,6 +167,7 @@ namespace xskeleton_desc
         , obj_member<"Masks",                     &bone_manifest::m_Masks,                     member_flags<flags::SHOW_READONLY> >
         , obj_member<"Joints",                    &bone_manifest::m_Joints,                    member_flags<flags::SHOW_READONLY> >
         , obj_member<"IKExclude",                 &bone_manifest::m_IKExclude,                 member_flags<flags::SHOW_READONLY> >
+        , obj_member<"Roles",                     &bone_manifest::m_Roles,                     member_flags<flags::SHOW_READONLY> >
         )
     };
     XPROPERTY_REG(bone_manifest)
