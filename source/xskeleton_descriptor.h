@@ -576,6 +576,8 @@ namespace xskeleton_desc
             // this file too (the Skin compiler emits the skeleton of an imported character) - it dropped the IK tests' poses (Tomas 2026-11-30)
             if (isReading) m_Unknown.clear();
             auto Err = xproperty::sprop::serializer::Stream<xproperty::settings::atomic_types_tuple>(Stream, this, *xproperty::getObject(*this), Context, &m_Unknown);
+            if (isReading && m_Version.m_Minor < 1)    // a 1.0 bone's Transform is a retired field, not a newer editor's value: dropped, not kept
+                std::erase_if(m_Unknown, [](const auto& P) { return P.m_Path.starts_with("Skeleton/RootBone/") && P.m_Path.find("/Transform/") != std::string::npos; });
             if (!isReading && m_bCompactTree) std::swap(Tree, m_RootBone);
             if (Err) return Err;
             return m_bCompactTree ? StreamCompactTree(Stream, m_RootBone, isReading && m_Version.m_Minor < 1) : xerr{};
