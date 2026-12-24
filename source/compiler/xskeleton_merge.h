@@ -281,6 +281,16 @@ namespace xskeleton_desc::merge
         Manifest.m_PostTransformTranslation = Descriptor.m_PostTransform.m_Translation;
     }
 
+    // AutoUnits: the file's units to meters, as a part of the PreTransform, so everything that follows the skeleton (its skins, its animations) takes them too. What it did, for the log
+    template<typename T_UNITS>
+    std::string ApplyUnits(descriptor& Descriptor, const T_UNITS& Units)
+    {
+        if (!Descriptor.m_bAutoUnits) return {};
+        Descriptor.m_PreTransform.m_Scale = Descriptor.m_PreTransform.m_Scale * Units.m_MetersPerUnit;
+        return std::format("AutoUnits: {}", Units.m_Reason);
+    }
+    constexpr float largest_character_v = 50;       // meters: for a file that does not say its units (a larger one is in centimeters)
+
     // The whole manifest of a skeleton without overrides (what an imported skeleton starts as): what the skin compiler binds its bones to
     template<typename T_STATE>
     xerr BuildManifest(const descriptor& Descriptor, const xraw3d::anim& Skeleton, bone_manifest& Manifest, const std::function<void(std::string)>& Warning)

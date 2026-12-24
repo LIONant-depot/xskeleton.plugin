@@ -49,9 +49,13 @@ namespace xskeleton_compiler
             Settings.m_bGenerateNormals       = false;
             xraw3d::assimp_v3::importer::anim_list Anims;        // R170: the file's clips too - a skinned bone no clip moves is Virtual
             Settings.m_pAnims                 = &Anims;
+            xraw3d::assimp_v3::units Units;
+            Settings.m_pUnits                 = &Units;
 
             if (auto Err = Importer.Import(Path, Settings); Err)
                 return xerr::create_f<state, "Failed to import the asset">(Err);
+            if (const auto Text = xskeleton_desc::merge::ApplyUnits(m_Descriptor, xraw3d::assimp_v3::ResolveUnits(Units, Geom.m_Vertex, xskeleton_desc::merge::largest_character_v)); !Text.empty())
+                LogMessage(xresource_pipeline::msg_type::INFO, std::string(Text));
 
             m_Weighted.clear();
             for (const auto& V : Geom.m_Vertex)
