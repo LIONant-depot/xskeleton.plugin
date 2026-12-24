@@ -24,6 +24,9 @@ shadow map with a render pass on the window before the frame's UI is rendered.
 | Bone Hierarchy | every imported bone: Sock(et), Virt(ual), Del(ete), LOD and the weight in the active layer; double-click renames, right click for the menu. An edit applies to the whole selection when the bone is part of it |
 | Description | the descriptor |
 
+A new skeleton is brought to meters by itself (`AutoUnits`): by the units its file names or, when it names none, by its size. Its models and its animations follow
+it. A skeleton from before this keeps the size it has until `AutoUnits` is turned on.
+
 ## Commands
 
 Run as `<resource name>\<Command>`. Bones are named by their raw import name (the compiler matches overrides by it); several are given one per
