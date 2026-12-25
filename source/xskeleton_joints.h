@@ -19,6 +19,7 @@ namespace xskeleton_joints
         std::vector<std::string>                m_Warnings;
         std::vector<std::string>                m_Errors;       // a malformed override: the compile fails, naming the field
         int                                     m_nOverride = 0, m_nPreset = 0, m_nUnspecified = 0, m_nNeedFrame = 0, m_nDriven = 0, m_nGeneric = 0;
+        xskeleton_desc::joint_profile           m_Profile = xskeleton_desc::joint_profile::NONE;      // the preset the joints without an override took
     };
 
     inline constexpr float deg_v = 3.14159265f / 180.0f;
@@ -43,9 +44,11 @@ namespace xskeleton_joints
     inline int ProfileVersion(xskeleton_desc::joint_profile P) noexcept { return P == xskeleton_desc::joint_profile::HUMANOID_V1 ? 1 : P == xskeleton_desc::joint_profile::HUMANOID_V2 ? 2 : P == xskeleton_desc::joint_profile::HUMANOID_V3 ? 3 : P == xskeleton_desc::joint_profile::HUMANOID_V4 ? 4 : 0; }
     // Pinning happens on activation: a skeleton with limits OFF always previews the newest preset (whatever JointProfile says); turning
     // limits ON writes the newest profile into JointProfile (same undo step) and that version is used from then on until the user changes it.
-    inline constexpr auto newest_profile_v = xskeleton_desc::joint_profile::HUMANOID_V4;
-    inline xskeleton_desc::joint_profile EffectiveProfile(const xskeleton_desc::descriptor& D) noexcept { return D.m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? D.m_JointProfile : newest_profile_v; }
-    inline const char* ProfileName(xskeleton_desc::joint_profile P) noexcept { const int V = ProfileVersion(P); return V == 1 ? xanimation::humanoid_v1_name_v : V == 2 ? xanimation::humanoid_v2_name_v : V == 3 ? xanimation::humanoid_v3_name_v : V == 4 ? xanimation::humanoid_v4_name_v : "no profile"; }
+    // The newest is chosen by the body: a person's, or a creature's (more than two legs, or a level back).
+    struct body_rig { std::vector<std::uint8_t> m_Roles; xanimation::warp_rig m_Rig; std::vector<std::string> m_Why; };
+    inline body_rig ResolveBodyRig(const xskeleton_desc::descriptor& D, const xanimation::skeleton_view& SV, std::span<const std::string_view> Names, const xanimation::pose& Rest);
+    inline xskeleton_desc::joint_profile NewestProfile(const xanimation::warp_rig& Measured) noexcept { return xanimation::IsCreature(Measured) ? xskeleton_desc::joint_profile::CREATURE_V1 : xskeleton_desc::joint_profile::HUMANOID_V4; }
+    inline const char* ProfileName(xskeleton_desc::joint_profile P) noexcept { const int V = ProfileVersion(P); return V == 1 ? xanimation::humanoid_v1_name_v : V == 2 ? xanimation::humanoid_v2_name_v : V == 3 ? xanimation::humanoid_v3_name_v : V == 4 ? xanimation::humanoid_v4_name_v : P == xskeleton_desc::joint_profile::CREATURE_V1 ? xanimation::creature_v1_name_v : "no profile"; }
 
     inline xanimation::joint_limit LimitFromOverride(const xskeleton_desc::joint_override& O, const xmath::fquat& Rest, const xmath::fquat& SuggestedFrame)
     {
@@ -89,7 +92,11 @@ namespace xskeleton_joints
         const int N = static_cast<int>(Names.size());
         std::vector<std::string_view> Views(Names.begin(), Names.end());
         std::vector<xanimation::joint_preset_row> Rows(N);
-        if (const int V = ProfileVersion(EffectiveProfile(Desc)); V > 0) R.m_Limits = xanimation::HumanoidJointPreset(V, xanimation::skeleton_view{ Parents }, Views, Rest, &Rows);
+        const xanimation::skeleton_view SV{ Parents };
+        const auto Rig = xanimation::MeasuredRig(SV, ResolveBodyRig(Desc, SV, Views, Rest).m_Rig, Rest);
+        R.m_Profile = Desc.m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? Desc.m_JointProfile : NewestProfile(Rig);
+        if (R.m_Profile == xskeleton_desc::joint_profile::CREATURE_V1) R.m_Limits = xanimation::CreatureJointPreset(SV, Views, Rest, Rig, &Rows);
+        else if (const int V = ProfileVersion(R.m_Profile); V > 0) R.m_Limits = xanimation::HumanoidJointPreset(V, xanimation::skeleton_view{ Parents }, Views, Rest, &Rows);
         else { R.m_Limits.resize(N); for (int b = 0; b < N; ++b) R.m_Limits[b].m_Rest = Rest.m_Rotation[b]; }
         R.m_Source.resize(N);
         for (int b = 0; b < N; ++b)
@@ -262,7 +269,6 @@ namespace xskeleton_joints
 
     // The body roles and legs (R187/R188): Auto guesses them (names, else shape - as before); Custom takes the descriptor's Limbs list as it
     // is (nothing guessed; empty = no legs). The compiler and the editor both call this, so the editor and Play agree. Why: limbs not used.
-    struct body_rig { std::vector<std::uint8_t> m_Roles; xanimation::warp_rig m_Rig; std::vector<std::string> m_Why; };
     inline body_rig ResolveBodyRig(const xskeleton_desc::descriptor& D, const xanimation::skeleton_view& SV, std::span<const std::string_view> Names, const xanimation::pose& Rest)
     {
         body_rig B; B.m_Roles = xanimation::BodyRoles(SV, Names, Rest);

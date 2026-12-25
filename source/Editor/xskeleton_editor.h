@@ -1436,7 +1436,7 @@ namespace xskeleton_editor
             {
                 std::string T = std::format("Joint limits {} (profile {}): {} overrides, {} preset ({} frames need confirmation), {} unspecified\n"
                     , pDesc->m_JointLimits == xskeleton_desc::joint_limits_mode::ON ? "ON" : "OFF (a preview: compiled skeletons have no limits)"
-                    , xskeleton_joints::ProfileName(xskeleton_joints::EffectiveProfile(*pDesc)), R.m_nOverride, R.m_nPreset, R.m_nNeedFrame, R.m_nUnspecified);
+                    , xskeleton_joints::ProfileName(R.m_Profile), R.m_nOverride, R.m_nPreset, R.m_nNeedFrame, R.m_nUnspecified);
                 for (int i = 0; i < int(Names.size()); ++i)
                     if (iBone < 0 || i == iBone) T += std::format("{}: {} | {} | {}\n", i, Names[i], R.m_Source[i], xskeleton_joints::Describe(R.m_Limits[i]));
                 for (const auto& Wn : R.m_Warnings) T += "warning: " + Wn + "\n";
@@ -1449,11 +1449,13 @@ namespace xskeleton_editor
                 if (!Profile.empty())
                 {
                     xskeleton_desc::joint_profile P;
-                    if (xstrtool::findI(Profile, "v3") != std::string::npos) P = xskeleton_desc::joint_profile::HUMANOID_V3;
+                    if (xstrtool::findI(Profile, "creature") != std::string::npos) P = xskeleton_desc::joint_profile::CREATURE_V1;
+                    else if (xstrtool::findI(Profile, "v4") != std::string::npos) P = xskeleton_desc::joint_profile::HUMANOID_V4;
+                    else if (xstrtool::findI(Profile, "v3") != std::string::npos) P = xskeleton_desc::joint_profile::HUMANOID_V3;
                     else if (xstrtool::findI(Profile, "v2") != std::string::npos) P = xskeleton_desc::joint_profile::HUMANOID_V2;
                     else if (xstrtool::findI(Profile, "v1") != std::string::npos) P = xskeleton_desc::joint_profile::HUMANOID_V1;
                     else if (xstrtool::findI(Profile, "none") == 0) P = xskeleton_desc::joint_profile::NONE;
-                    else return "JointLimits: -Profile \"Humanoid v1\", \"Humanoid v2\", \"Humanoid v3\" or None";
+                    else return "JointLimits: -Profile \"Humanoid v1\", \"Humanoid v2\", \"Humanoid v3\", \"Humanoid v4\", \"Creature v1\" or None";
                     if (!JointRig(Names, Parents, Rest)) return "JointLimits: no compiled skeleton (compile it first)";
                     // how many joints the change moves: the resolutions before and after, joint by joint
                     const auto Old = pDesc->m_JointProfile;
@@ -1468,7 +1470,9 @@ namespace xskeleton_editor
                 if (Mode.empty()) return "JointLimits: -Mode On|Off and/or -Profile name";
                 const bool bOn = xstrtool::findI(Mode, "on") == 0;
                 if (!bOn && xstrtool::findI(Mode, "off") != 0) return "JointLimits: -Mode On or Off";
-                const auto Err = CommitJointEdit(bOn ? "Joint limits on" : "Joint limits off", [&](desc& D) { if (bOn && D.m_JointLimits != xskeleton_desc::joint_limits_mode::ON) D.m_JointProfile = xskeleton_joints::newest_profile_v;      // pinned on activation
+                auto Newest = xskeleton_desc::joint_profile::HUMANOID_V4;
+                if (bOn && pDesc->m_JointLimits != xskeleton_desc::joint_limits_mode::ON) { if (!JointRig(Names, Parents, Rest)) return "JointLimits: no compiled skeleton (compile it first)"; Newest = xskeleton_joints::Resolve(*pDesc, Names, Parents, Rest).m_Profile; }      // (off: the newest for this body)
+                const auto Err = CommitJointEdit(bOn ? "Joint limits on" : "Joint limits off", [&](desc& D) { if (bOn && D.m_JointLimits != xskeleton_desc::joint_limits_mode::ON) D.m_JointProfile = Newest;      // pinned on activation
                                                                                                      D.m_JointLimits = bOn ? xskeleton_desc::joint_limits_mode::ON : xskeleton_desc::joint_limits_mode::OFF; return std::string{}; });
                 return Err.empty() ? std::format("JointLimits: {} (compile to apply)", bOn ? "on" : "off") : "JointLimits: " + Err;
             }
@@ -4123,7 +4127,7 @@ namespace xskeleton_editor
             C.m_bMode = m_bJointsMode; C.m_Message = m_JointMsg;
             if (!pDesc || !UpdateJoints()) { C.m_Sel = {}; C.m_Sel.m_Bone = "(compile the skeleton to see its constraints)"; return; }
             C.m_bLimitsOn = pDesc->m_JointLimits == xskeleton_desc::joint_limits_mode::ON;
-            C.m_Whole.m_Profile = static_cast<cp_profile>(int(xskeleton_joints::EffectiveProfile(*pDesc)));
+            C.m_Whole.m_Profile = static_cast<cp_profile>(int(m_JointRes.m_Profile));
             int nReviewed = 0; for (const auto& O : pDesc->m_JointOverrides) nReviewed += O.m_Review == xskeleton_desc::joint_review::REVIEWED;
             C.m_Whole.m_Counts  = std::format("preset {}, overrides {}, reviewed {}", m_JointRes.m_nPreset, m_JointRes.m_nOverride, nReviewed);
             C.m_Whole.m_Counts2 = std::format("generic (review) {}, driven helpers {}, no limit {}", m_JointRes.m_nGeneric, m_JointRes.m_nDriven, m_JointRes.m_nUnspecified);
@@ -4169,7 +4173,7 @@ namespace xskeleton_editor
             if (!pDesc || !UpdateJoints()) return;
             if (C.m_bLimitsOn != (pDesc->m_JointLimits == xskeleton_desc::joint_limits_mode::ON)) m_JointMsg = JointCommand(std::format("JointLimits -Mode {}", C.m_bLimitsOn ? "On" : "Off"));
             if (C.m_bLimitsOn && int(C.m_Whole.m_Profile) != int(pDesc->m_JointProfile))
-            { static constexpr const char* Pn[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3", "Humanoid v4" }; m_JointMsg = JointCommand(std::format("JointLimits -Profile \"{}\"", Pn[int(C.m_Whole.m_Profile) % 5])); }
+            { static constexpr const char* Pn[] = { "None", "Humanoid v1", "Humanoid v2", "Humanoid v3", "Humanoid v4", "Creature v1" }; m_JointMsg = JointCommand(std::format("JointLimits -Profile \"{}\"", Pn[int(C.m_Whole.m_Profile) % 6])); }
             m_JFilter = static_cast<joint_filter>(int(C.m_Whole.m_Show));
             if (std::exchange(C.m_FromAnims.m_bFind, false))
             {

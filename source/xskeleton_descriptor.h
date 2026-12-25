@@ -211,13 +211,14 @@ namespace xskeleton_desc
     { xproperty::settings::enum_item("Off", joint_limits_mode::OFF)
     , xproperty::settings::enum_item("On",  joint_limits_mode::ON)
     };
-    enum class joint_profile : std::uint8_t { NONE, HUMANOID_V1, HUMANOID_V2, HUMANOID_V3, HUMANOID_V4 };
+    enum class joint_profile : std::uint8_t { NONE, HUMANOID_V1, HUMANOID_V2, HUMANOID_V3, HUMANOID_V4, CREATURE_V1 };
     static constexpr auto joint_profile_v = std::array
     { xproperty::settings::enum_item("None",        joint_profile::NONE)
     , xproperty::settings::enum_item("Humanoid v1", joint_profile::HUMANOID_V1)
     , xproperty::settings::enum_item("Humanoid v2", joint_profile::HUMANOID_V2)
     , xproperty::settings::enum_item("Humanoid v3", joint_profile::HUMANOID_V3)
     , xproperty::settings::enum_item("Humanoid v4", joint_profile::HUMANOID_V4)      // v3 + fingers, Driven helpers, a generic limit on every other bone
+    , xproperty::settings::enum_item("Creature v1", joint_profile::CREATURE_V1)      // a body that is not a person's: by its shape (xanimation_creature_joints.h)
     };
     // The skeleton template (a family recipe, xanimation_skeleton_family.h): Auto detects it, None uses none; names match the recipes
     enum class skeleton_template : std::uint8_t { AUTO, NONE, XLION_HUMANOID, MIXAMO, UE5_MANNEQUIN, UE4_MANNEQUIN, BIPED, REALLUSION_CC, AUTO_RIG_PRO };

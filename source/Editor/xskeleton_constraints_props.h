@@ -35,13 +35,14 @@ namespace xskeleton_editor
     , xproperty::settings::enum_item("Rotation", cp_pin::ROTATION)
     , xproperty::settings::enum_item("Both",     cp_pin::BOTH)
     };
-    enum class cp_profile : std::uint8_t { NONE, V1, V2, V3, V4 };
+    enum class cp_profile : std::uint8_t { NONE, V1, V2, V3, V4, CREATURE_V1 };       // (the values of xskeleton_desc::joint_profile)
     static constexpr auto cp_profile_v = std::array
     { xproperty::settings::enum_item("None",        cp_profile::NONE)
     , xproperty::settings::enum_item("Humanoid v1", cp_profile::V1)
     , xproperty::settings::enum_item("Humanoid v2", cp_profile::V2)
     , xproperty::settings::enum_item("Humanoid v3", cp_profile::V3)
     , xproperty::settings::enum_item("Humanoid v4", cp_profile::V4)
+    , xproperty::settings::enum_item("Creature v1", cp_profile::CREATURE_V1)
     };
     enum class cp_show : std::uint8_t { SELECTED, CHAIN, ATTENTION, ALL };
     static constexpr auto cp_show_v = std::array
