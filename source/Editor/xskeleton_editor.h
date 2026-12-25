@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <array>
 #include <set>
+#include <sstream>
 #include <tuple>
 
 #include <charconv>
@@ -432,18 +433,18 @@ namespace xskeleton_editor
         }
     };
 
-    // SetLimbs (R187/R188/R191): the IK limbs as one undo step - the IK tab and the console. Each limb line: Name|Start|End|Plant, Reach or None
+    // SetLimbs (R187/R188/R191): the IK limbs as one undo step - the IK tab and the console. Each limb line: Name|Start|End|Plant, Reach, Tail, Ear or None
     struct set_limbs_cmd : edit_cmd
     {
         xcmdline::parser::handle m_hSetup, m_hBody, m_hLimbs, m_hFrom;
         set_limbs_cmd(xundo::system& System, xeditor::descriptor_document& Doc, const xskeleton_desc::details& Details) noexcept
-            : edit_cmd(System, Doc, Details, "SetLimbs", "Sets the IK limbs (undoable). Usage: SetLimbs -Setup Auto|Custom [-Body \"hips bone\"] [-Limbs \"Name|Start|End|Plant, one limb per line\"] [-From \"preset name\"]")
+            : edit_cmd(System, Doc, Details, "SetLimbs", "Sets the IK limbs (undoable). Usage: SetLimbs -Setup Auto|Custom [-Body \"hips bone\"] [-Limbs \"Name|Start|End|Use, one limb per line; Use: Plant, Reach, Tail, Ear or None\"] [-From \"preset name\"]")
         { RegisterArguments(); }
         void RegisterArguments() noexcept override
         {
             m_hSetup = m_Parser.addOption("Setup", "Auto (guessed) or Custom (the list)", true, 1);
-            m_hBody  = m_Parser.addOption("Body", "the bone that moves when the feet stay planted", false, 1);
-            m_hLimbs = m_Parser.addOption("Limbs", "one limb per line (or ';' between them): Name|Start|End|Plant, Reach or None", false, 1);
+            m_hBody  = m_Parser.addOption("Body", "the bone that moves when the feet stay planted (left out: as it was; legs without one are not used)", false, 1);
+            m_hLimbs = m_Parser.addOption("Limbs", "one limb per line (or ';' between them): Name|Start|End|Plant, Reach, Tail, Ear or None", false, 1);
             m_hFrom  = m_Parser.addOption("From", "where the rows came from (a preset name); empty: typed by you", false, 1);
         }
         std::string Redo() noexcept override
@@ -451,7 +452,7 @@ namespace xskeleton_editor
             if (!m_Doc.isLoaded()) return "SetLimbs: nothing loaded";
             std::string Setup, Body, Text, From;
             if (!xeditor::cmd_util::GetArg(m_Parser, m_hSetup, Setup)) return "SetLimbs: bad arguments";
-            (void)xeditor::cmd_util::GetArg(m_Parser, m_hBody, Body);
+            if (!xeditor::cmd_util::GetArg(m_Parser, m_hBody, Body)) Body = Desc().m_BodyBone;      // (left out: as it was)
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hLimbs, Text);
             std::ranges::replace(Text, ';', '\n');       // (';' also ends a limb: a console line cannot carry a newline)
             (void)xeditor::cmd_util::GetArg(m_Parser, m_hFrom, From);
@@ -467,7 +468,7 @@ namespace xskeleton_editor
                 xskeleton_desc::limb E{ .m_Name = F[0], .m_Start = F[1], .m_End = F[2] };
                 bool bUse = false;
                 for (const auto& I : xskeleton_desc::limb_use_v) if (xstrtool::findI(I.m_pName, F[3]) == 0 && std::string_view(I.m_pName).size() == F[3].size()) { E.m_Use = static_cast<xskeleton_desc::limb_use>(I.m_Value); bUse = true; }
-                if (!bUse) return std::format("SetLimbs: '{}' is not Plant, Reach or None", F[3]);
+                if (!bUse) return std::format("SetLimbs: '{}' is not Plant, Reach, Tail, Ear or None", F[3]);
                 L.push_back(std::move(E));
             }
             Desc().m_LimbSetup = S; Desc().m_BodyBone = Body; Desc().m_Limbs = std::move(L); Desc().m_LimbsFrom = From;
@@ -693,6 +694,7 @@ namespace xskeleton_editor
         xeditor::list_preview_cmd<view_settings>                m_ListPreview;
         query_cmd                                               m_ListBones, m_SelectBones, m_ClearSelection, m_ListLayers, m_TryLimbs;
 
+        int                                                     m_nBonesToFront = 0;        // frames until the bone list comes to the front (each panel of an editor just opened takes it as it appears)
         runtime                                                 m_Scene;
         xeditor::camera_toolbar                                 m_CameraToolbar;
         xeditor::transform_gizmo::state                         m_Gizmo;                    // the Move / Rotate / Scale gizmo of the view: the descriptor's PreTransform
@@ -1933,11 +1935,12 @@ namespace xskeleton_editor
             if (ImGui::BeginTable("##Bones", 5 + (bIKCol ? 1 : 0) + (iLayer >= 0 ? 1 : 0), ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);
+                const ImGuiTableColumnFlags Bones = ImGuiTableColumnFlags_WidthFixed | (bIKCol ? ImGuiTableColumnFlags_Disabled : 0);      // (what the Bones mode edits: left out beside the IK column, or no room is left for the name)
                 ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, 34.0f);
                 ImGui::TableSetupColumn("Bone", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Sock", ImGuiTableColumnFlags_WidthFixed, 34.0f);
-                ImGui::TableSetupColumn("Del",  ImGuiTableColumnFlags_WidthFixed, 34.0f);
-                ImGui::TableSetupColumn("LOD",  ImGuiTableColumnFlags_WidthFixed, 80.0f);
+                ImGui::TableSetupColumn("Sock", Bones, 34.0f);
+                ImGui::TableSetupColumn("Del",  Bones, 34.0f);
+                ImGui::TableSetupColumn("LOD",  Bones, 80.0f);
                 if (bIKCol) ImGui::TableSetupColumn("IK", ImGuiTableColumnFlags_WidthFixed, 110.0f);      // what the bone is to IK (R195: the tree carries the mapping)
                 if (iLayer >= 0) ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, 70.0f);
                 ImGui::TableHeadersRow();
@@ -2077,6 +2080,20 @@ namespace xskeleton_editor
             }
             else if (!m_BoneTree.m_bTreeHovered) m_iHovered = -1;
 
+            if (m_nBonesToFront > 0 && --m_nBonesToFront == 0) m_ShowPanel = "Bone Hierarchy";
+            if (auto& Host = xresource_editor::g_ReferenceHost; !Host.m_At.empty() && Host.m_AtGuid.m_Instance == m_Document.m_Guid.m_Instance && UpdateJoints())
+            {   // (opened from a part of a character in the Level view, "IK 2 6 12": the limbs, with its bones selected)
+                std::istringstream In(std::exchange(Host.m_At, {})); std::string Mode; In >> Mode;
+                if (Mode == "IK") { int First = -1, Last = -1; const int Was = std::exchange(m_EditMode, edit_ik_v); OnEditMode(Was, edit_ik_v); m_nBonesToFront = 5; m_Selected.clear();      // (the bones' IK menu is there: "Tail from here")
+                    for (int b; In >> b; ) if (b >= 0 && b < int(m_JNames.size())) { if (m_Selected.empty()) First = b; Last = b; m_Selected.insert(b); }
+                    // (a chain that points at the camera is a dot: seen from its side then, from whichever is nearer)
+                    if (Last >= 0 && Last < int(m_WorldFrozen.size())) if (const auto D = m_WorldFrozen[std::size_t(Last)].m_Position - m_WorldFrozen[std::size_t(First)].m_Position; D.Length() > 1e-4f)
+                    {
+                        auto& Yaw = m_Scene.m_Angles.m_Yaw.m_Value; if (std::abs(D.m_X * std::sin(Yaw) + D.m_Z * std::cos(Yaw)) > 0.5f * D.Length())
+                        { const float y = std::atan2(D.m_X, D.m_Z), a = std::remainder(y + 1.5707963f - Yaw, 6.2831853f), b = std::remainder(y - 1.5707963f - Yaw, 6.2831853f); Yaw += std::abs(b) < std::abs(a) - 1e-3f ? b : a; }
+                    }
+                }
+            }
             if (m_bJointsMode != (m_EditMode != edit_bones_v)) m_EditMode = m_bJointsMode ? edit_constraints_v : edit_bones_v;      // (JointsView -On from the console: the bar follows)
             m_Settings.m_bTestJoints = m_bJointsMode;
             auto Style = m_Scene.Style();
@@ -3890,17 +3907,17 @@ namespace xskeleton_editor
                 const auto M = xanimation::MapHumanoid(xanimation::skeleton_view{ Pa }, Vw, Rp);
                 for (const auto& H : xanimation::humans_ik_v1_v) if (M.has(H.m_Start) && M.has(H.m_End))
                     G.m_Limbs.push_back({ .m_Name = H.m_pName, .m_Start = Nm[std::size_t(M.bone(H.m_Start))], .m_End = Nm[std::size_t(M.bone(H.m_End))], .m_Use = H.m_bPlant ? xskeleton_desc::limb_use::PLANT : xskeleton_desc::limb_use::REACH });
+                { xskeleton_desc::descriptor Auto; Auto.m_LimbSetup = xskeleton_desc::limb_setup::AUTO; xskeleton_joints::body_rig B; std::string Hips; for (auto& L : xskeleton_joints::UsedLimbs(Auto, xanimation::skeleton_view{ Pa }, Vw, Rp, B, Hips)) if (L.m_Use != xskeleton_desc::limb_use::PLANT) G.m_Limbs.push_back(std::move(L)); }      // (a tail, ears)
                 G.m_Body = Nm[std::size_t(M.bone(xanimation::humanoid_role::HIPS))];
                 G.m_From = std::format("{} ({} names)", xanimation::humans_ik_v1_name_v, Ready.m_Family.m_Family);
                 G.m_Say  = std::format("xLION IK for Humans ({}): {} limbs", Ready.m_Family.m_Family, G.m_Limbs.size());
                 return G;
             }
             xskeleton_desc::descriptor Auto; Auto.m_LimbSetup = xskeleton_desc::limb_setup::AUTO;
-            const auto R = xskeleton_joints::ResolveBodyRig(Auto, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
-            for (const auto& L : R.m_Legs) G.m_Limbs.push_back({ .m_Name = std::format("Leg {}", G.m_Limbs.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
-            G.m_Body = R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string();
+            xskeleton_joints::body_rig B; G.m_Limbs = xskeleton_joints::UsedLimbs(Auto, xanimation::skeleton_view{ Pa }, Vw, Rp, B, G.m_Body);
+            const auto Many = [&](xskeleton_desc::limb_use U) { return std::ranges::count_if(G.m_Limbs, [&](const auto& L) { return L.m_Use == U; }); };
             G.m_From = "Try your best (guessed: check it)";
-            G.m_Say  = std::format("guessed (not a humanoid by its names): {} legs", G.m_Limbs.size());
+            G.m_Say  = std::format("guessed (not a humanoid by its names): {} legs, {}, {} ears", Many(xskeleton_desc::limb_use::PLANT), Many(xskeleton_desc::limb_use::TAIL) ? "a tail" : "no tail", Many(xskeleton_desc::limb_use::EAR));
             return G;
         }
         // Try your best (the IK tab's button and LimbsTryYourBest)
@@ -3912,19 +3929,16 @@ namespace xskeleton_editor
             return G.m_Say;
         }
 
-        // What the editor shows as the limbs now: Custom, the rows; Auto, the guess the compiler makes
+        // What the editor shows as the limbs now: Custom, the rows; Auto, the guess the compiler makes; and a tail and ears found where no row names one, for Play uses them
         void ShownLimbs(std::string& Body, std::vector<xskeleton_desc::limb>& Shown) noexcept
         {
             auto* pD = Desc(); Body.clear(); Shown.clear();
             if (!pD) return;
             Body = pD->m_BodyBone; Shown = pD->m_Limbs;
-            if (pD->m_LimbSetup == xskeleton_desc::limb_setup::CUSTOM) return;
             std::vector<std::string> Nm; std::vector<std::int32_t> Pa; xanimation::pose Rp;
             if (!JointRig(Nm, Pa, Rp)) return;
             std::vector<std::string_view> Vw(Nm.begin(), Nm.end());
-            const auto R = xskeleton_joints::ResolveBodyRig(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp).m_Rig;
-            Shown.clear(); Body = R.valid() ? Nm[std::size_t(R.m_Hips)] : std::string();
-            for (const auto& L : R.m_Legs) Shown.push_back({ .m_Name = std::format("Leg {}", Shown.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
+            xskeleton_joints::body_rig B; Shown = xskeleton_joints::UsedLimbs(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp, B, Body);
         }
 
         // Per bone: what it is to IK and its colour (the Bone Hierarchy's IK column, the view's IK colours) - R195
@@ -3948,7 +3962,7 @@ namespace xskeleton_editor
                 std::vector<int> C; for (int b = e; b >= 0; b = Pa[std::size_t(b)]) { C.push_back(b); if (b == s) break; }
                 if (s >= 0 && e >= 0 && C.back() == s) for (std::size_t k = 1; k + 1 < C.size(); ++k) Add(C[k], L.m_Name, Col);
                 Add(s, L.m_Name + ": start", Col);
-                Add(e, L.m_Name + (L.m_Use == xskeleton_desc::limb_use::PLANT ? ": end (plant)" : L.m_Use == xskeleton_desc::limb_use::REACH ? ": end (reach)" : ": end"), Col);
+                Add(e, L.m_Name + (L.m_Use == xskeleton_desc::limb_use::PLANT ? ": end (plant)" : L.m_Use == xskeleton_desc::limb_use::REACH ? ": end (reach)" : L.m_Use == xskeleton_desc::limb_use::NONE ? ": end" : ": tip"), Col);
             }
             Add(Idx(Body), "body", IM_COL32(255, 255, 255, 255));
         }
@@ -3968,6 +3982,47 @@ namespace xskeleton_editor
             const auto NewName = [&] { return std::format("Limb {}", L.size() + 1); };
             if (ImGui::MenuItem("Body bone", nullptr, Body == N)) Set(N, L);
             if (ImGui::IsItemHovered()) xeditor::hint::Text("The bone that moves when the feet stay planted (usually the hips)");
+            {   // A tail or an ear with one click: from this bone out to its tip, down the longest line of bones under it. The wrong one that was guessed goes, and an ear brings the one of the other side along
+                using use = xskeleton_desc::limb_use; const int nB = int(Nm.size());
+                const auto Tip = [&](int b) { std::vector<int> Far(Nm.size(), 0), Next(Nm.size(), -1); for (int c = nB - 1; c > 0; --c) if (const int p = Pa[std::size_t(c)]; p >= 0 && Far[std::size_t(c)] + 1 > Far[std::size_t(p)]) { Far[std::size_t(p)] = Far[std::size_t(c)] + 1; Next[std::size_t(p)] = c; } while (Next[std::size_t(b)] >= 0) b = Next[std::size_t(b)]; return b; };
+                const auto Idx = [&](const std::string& S) { for (int k = 0; k < nB; ++k) if (Nm[std::size_t(k)] == S) return k; return -1; };
+                const auto Row = [&](int b, use U) { return xskeleton_desc::limb{ .m_Name = U == use::TAIL ? "Tail" : "Ear", .m_Start = Nm[std::size_t(b)], .m_End = Nm[std::size_t(Tip(b))], .m_Use = U }; };
+                const auto Written = [&](const xskeleton_desc::limb& O) { return pD->m_LimbSetup == xskeleton_desc::limb_setup::CUSTOM && std::ranges::any_of(pD->m_Limbs, [&](const auto& E) { return E.m_Use == O.m_Use && E.m_Start == O.m_Start && E.m_End == O.m_End; }); };
+                for (const auto& [U, pLabel, pHint] : { std::tuple{ use::TAIL, "Tail from here", "This bone and the line of bones under it are the tail: it follows as a wave, swings, and shows a mood" }
+                                                      , std::tuple{ use::EAR,  "Ear from here",  "This bone and the line of bones under it are an ear, and the ones of the other side the other: they show a mood" } })
+                {
+                    const bool bIs = std::ranges::any_of(L, [&](const auto& O) { return O.m_Use == U && O.m_Start == N; }), bLine = Tip(iBone) != iBone;
+                    if (ImGui::MenuItem(pLabel, nullptr, bIs, bLine))
+                    {
+                        std::vector<xskeleton_desc::limb> V;
+                        for (auto O : L)
+                        {
+                            if (O.m_Use == U && bIs) { if (O.m_Start == N) O.m_Use = use::NONE; }           // (said to be none: it stays in the list as that, or it would be guessed again)
+                            else if (O.m_Use == U && (U == use::TAIL || !Written(O))) continue;
+                            else if (const int s = Idx(O.m_Start); (O.m_Use == U || O.m_Use == use::NONE) && s >= 0 && (Under(s, iBone) || Under(iBone, s))) continue;
+                            else if (const int s = Idx(O.m_Start), e = Idx(O.m_End); !bIs && (O.m_Use == use::TAIL || O.m_Use == use::EAR) && s >= 0 && e >= 0)
+                            {   // (the other kind: a bone is one part, so a tail that reaches into the new ear ends before it, and one that begins on its line goes)
+                                const int p = Pa[std::size_t(iBone)]; const bool bCut = Under(s, iBone) && Under(iBone, e);
+                                if ((bCut && (p < 0 || p == s || s == iBone)) || (Under(iBone, s) && Under(s, Tip(iBone)))) continue;
+                                if (bCut) O.m_End = Nm[std::size_t(p)];
+                            }
+                            V.push_back(std::move(O));
+                        }
+                        if (!bIs)
+                        {
+                            V.push_back(Row(iBone, U));
+                            if (U == use::EAR)
+                            {
+                                std::vector<std::string_view> Vw(Nm.begin(), Nm.end()); const int m = xanimation::FindMirrorBone(Vw, iBone);
+                                if (m >= 0 && m != iBone && Tip(m) != m && std::ranges::none_of(V, [&](const auto& O) { return O.m_Use == U && O.m_Start == Nm[std::size_t(m)]; })) V.push_back(Row(m, U));
+                                xskeleton_joints::NameEars(V, xanimation::skeleton_view{ Pa }, Vw, Rp, Body);
+                            }
+                        }
+                        Set(Body, V);
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("%s", bLine ? pHint : "It needs a line of two bones or more, and this one has none under it");
+                }
+            }
             if (ImGui::BeginMenu("Start of"))
             {
                 for (std::size_t i = 0; i < L.size(); ++i) if (ImGui::MenuItem(L[i].m_Name.c_str(), nullptr, L[i].m_Start == N)) { auto V = L; V[i].m_Start = N; Set(Body, V); }
@@ -4011,7 +4066,9 @@ namespace xskeleton_editor
                 {
                     for (const auto& [U, pName, pHint] : { std::tuple{ xskeleton_desc::limb_use::PLANT, "Plant", "the end stays on the ground (foot IK in Play, Feet planted here)" }
                                                          , std::tuple{ xskeleton_desc::limb_use::REACH, "Reach", "the end goes to targets (a hand)" }
-                                                         , std::tuple{ xskeleton_desc::limb_use::NONE, "None", "no IK on this limb" } })
+                                                         , std::tuple{ xskeleton_desc::limb_use::TAIL, "Tail", "it follows as a wave, swings, and shows a mood" }
+                                                         , std::tuple{ xskeleton_desc::limb_use::EAR, "Ear", "it shows a mood" }
+                                                         , std::tuple{ xskeleton_desc::limb_use::NONE, "None", "no IK on this limb, and it is not taken for a tail or an ear" } })
                     {
                         if (ImGui::MenuItem(pName, nullptr, L[i].m_Use == U) && L[i].m_Use != U) { auto V = L; V[i].m_Use = U; Set(Body, V); }
                         if (ImGui::IsItemHovered()) xeditor::hint::Text("%s", pHint);
@@ -4034,7 +4091,8 @@ namespace xskeleton_editor
             const bool bIn = Body == N || std::any_of(L.begin(), L.end(), [&](const auto& O) { return O.m_Start == N || O.m_End == N; });
             if (ImGui::MenuItem("Not in IK", nullptr, false, bIn))
             {
-                std::vector<xskeleton_desc::limb> V; for (const auto& O : L) if (O.m_Start != N && O.m_End != N) V.push_back(O);
+                std::vector<xskeleton_desc::limb> V;
+                for (auto O : L) if (O.m_Start != N && O.m_End != N) V.push_back(O); else if (O.m_Use == xskeleton_desc::limb_use::TAIL || O.m_Use == xskeleton_desc::limb_use::EAR) { O.m_Use = xskeleton_desc::limb_use::NONE; V.push_back(O); }      // (else it would be guessed again)
                 Set(Body == N ? std::string() : Body, V);
             }
             if (!bIn && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) xeditor::hint::Text("This bone starts or ends no limb and is not the body bone");
@@ -4081,12 +4139,7 @@ namespace xskeleton_editor
             std::vector<xskeleton_desc::limb> Shown = pD->m_Limbs; std::string Body = pD->m_BodyBone;
             if (bRig)
             {
-                B = xskeleton_joints::ResolveBodyRig(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp);
-                if (bAuto)
-                {
-                    Shown.clear(); Body = B.m_Rig.valid() ? Nm[std::size_t(B.m_Rig.m_Hips)] : std::string();
-                    for (const auto& L : B.m_Rig.m_Legs) Shown.push_back({ .m_Name = std::format("Leg {}", Shown.size() + 1), .m_Start = Nm[std::size_t(L.m_Thigh)], .m_End = Nm[std::size_t(L.m_Foot)], .m_Use = xskeleton_desc::limb_use::PLANT });
-                }
+                Shown = xskeleton_joints::UsedLimbs(*pD, xanimation::skeleton_view{ Pa }, Vw, Rp, B, Body);
             }
             m_IK.m_Setup = pD->m_LimbSetup; m_IK.m_Body = Body;
             m_IK.m_Origin = bAuto ? std::string("guessed at every compile (Auto)") : pD->m_LimbsFrom.empty() ? std::string("your list") : pD->m_LimbsFrom;

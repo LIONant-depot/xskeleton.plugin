@@ -179,11 +179,13 @@ namespace xskeleton_desc
     { xproperty::settings::enum_item("Auto (guessed)", limb_setup::AUTO)
     , xproperty::settings::enum_item("Custom (this list)", limb_setup::CUSTOM)
     };
-    enum class limb_use : std::uint8_t { PLANT, REACH, NONE };
+    enum class limb_use : std::uint8_t { PLANT, REACH, NONE, TAIL, EAR };
     static constexpr auto limb_use_v = std::array
     { xproperty::settings::enum_item("Plant", limb_use::PLANT)
     , xproperty::settings::enum_item("Reach", limb_use::REACH)
     , xproperty::settings::enum_item("None",  limb_use::NONE)
+    , xproperty::settings::enum_item("Tail",  limb_use::TAIL)
+    , xproperty::settings::enum_item("Ear",   limb_use::EAR)
     };
     struct limb
     {
@@ -197,7 +199,7 @@ namespace xskeleton_desc
         , obj_member<"Name",  &limb::m_Name,  member_help<"A label for you (Left leg, Front left paw, Tail)">>
         , obj_member<"Start", &limb::m_Start, member_help<"The first bone of the chain (a thigh)">>
         , obj_member<"End",   &limb::m_End,   member_help<"The last bone of the chain (a foot); it must be under Start">>
-        , obj_member<"Use",   &limb::m_Use,   member_enum_span<limb_use_v>, member_help<"Plant: the end stays on the ground (foot IK). Reach: the end goes to targets (a hand). None: no IK on it">>
+        , obj_member<"Use",   &limb::m_Use,   member_enum_span<limb_use_v>, member_help<"Plant: the end stays on the ground (foot IK). Reach: the end goes to targets (a hand). Tail, Ear: from the body to its tip; it moves by itself and shows a mood. None: no IK on it, and it is not taken for a tail or an ear">>
         )
     };
     XPROPERTY_REG(limb)

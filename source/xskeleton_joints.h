@@ -6,6 +6,8 @@
 // the descriptor and the skeleton alone. The evaluator is xanimation::joint_limit (dependencies/xAnimation/source/ik/xanimation_joint_limits.h).
 #include "plugins/xskeleton.plugin/source/xskeleton_descriptor.h"
 #include "dependencies/xAnimation/source/xanimation.h"
+#include "dependencies/xAnimation/source/motion/xanimation_springs.h"
+#include "dependencies/xAnimation/source/motion/xanimation_mood_body.h"
 #include "dependencies/xstrtool/source/xstrtool.h"
 #include <format>
 #include <charconv>
@@ -287,10 +289,33 @@ namespace xskeleton_joints
             return B;
         }
         std::vector<xanimation::limb_def> L; L.reserve(D.m_Limbs.size());
-        for (const auto& E : D.m_Limbs) L.push_back({ E.m_Start, E.m_End, E.m_Use == xskeleton_desc::limb_use::PLANT });
+        using use = xskeleton_desc::limb_use; using slot = xanimation::bone_slot;
+        for (const auto& E : D.m_Limbs) L.push_back({ E.m_Start, E.m_End, E.m_Use == use::PLANT, E.m_Use == use::TAIL ? slot::TAIL : E.m_Use == use::EAR ? slot::EAR : E.m_Use == use::NONE ? slot::PLAIN : slot::NONE });
         B.m_Why = xanimation::ApplyLimbs(B.m_Roles, SV, Names, D.m_BodyBone, L);
         B.m_Rig = xanimation::FindWarpRig(SV, B.m_Roles);       // (no rest: nothing guessed by shape)
         return B;
+    }
+
+    // The ears among rows that somebody just made: which is the left one and which the right, from where they stand on the head
+    inline void NameEars(std::vector<xskeleton_desc::limb>& L, const xanimation::skeleton_view& SV, std::span<const std::string_view> Names, const xanimation::pose& Rest, const std::string& Body)
+    {
+        xskeleton_desc::descriptor D; D.m_LimbSetup = xskeleton_desc::limb_setup::CUSTOM; D.m_BodyBone = Body; D.m_Limbs = L; const auto B = ResolveBodyRig(D, SV, Names, Rest); const auto Rig = xanimation::MeasuredRig(SV, B.m_Rig, Rest);
+        for (const auto& E : xanimation::FindMoodBody(SV, xanimation::FindLookAtChain(SV, B.m_Roles, Rig, Rest), Rig, Rest, B.m_Roles).m_Ears)
+            for (auto& O : L) if (O.m_Use == xskeleton_desc::limb_use::EAR && O.m_Start == Names[std::size_t(E.m_Bone)]) O.m_Name = E.m_Side > 0 ? "Left ear" : "Right ear";
+    }
+
+    // The limbs in use, as rows of the list: Custom, its rows; Auto, the guessed legs; and in both the tail and the ears Play finds by itself where no row names one
+    // (xanimation::MakeSkeleton does the same with the compiled roles). What an editor shows, and what it writes down when somebody changes one of them
+    inline std::vector<xskeleton_desc::limb> UsedLimbs(const xskeleton_desc::descriptor& D, const xanimation::skeleton_view& SV, std::span<const std::string_view> Names, const xanimation::pose& Rest, body_rig& B, std::string& Body)
+    {
+        using use = xskeleton_desc::limb_use; const bool bCustom = D.m_LimbSetup == xskeleton_desc::limb_setup::CUSTOM; std::vector<xskeleton_desc::limb> L; if (bCustom) L = D.m_Limbs;
+        const auto N = [&](int b) { return std::string(Names[std::size_t(b)]); }; const auto Has = [&](use U) { return bCustom && std::ranges::any_of(D.m_Limbs, [&](const auto& E) { return E.m_Use == U; }); };
+        B = ResolveBodyRig(D, SV, Names, Rest); Body = bCustom ? D.m_BodyBone : B.m_Rig.valid() ? N(B.m_Rig.m_Hips) : std::string();
+        if (!bCustom) for (const auto& G : B.m_Rig.m_Legs) L.push_back({ .m_Name = std::format("Leg {}", L.size() + 1), .m_Start = N(G.m_Thigh), .m_End = N(G.m_Foot), .m_Use = use::PLANT });
+        const auto Rig = xanimation::MeasuredRig(SV, B.m_Rig, Rest); xanimation::details::rigid_worlds W; xanimation::details::Worlds(SV, Rest, W);
+        if (!Has(use::TAIL)) if (const auto T = xanimation::FindTail(SV, Rig, W.m_P, B.m_Roles); T.size() > 1) L.push_back({ .m_Name = "Tail", .m_Start = N(T.front()), .m_End = N(T.back()), .m_Use = use::TAIL });
+        if (!Has(use::EAR))  for (const auto& E : xanimation::FindMoodBody(SV, xanimation::FindLookAtChain(SV, B.m_Roles, Rig, Rest), Rig, Rest, B.m_Roles).m_Ears) L.push_back({ .m_Name = E.m_Side > 0 ? "Left ear" : "Right ear", .m_Start = N(E.m_Bone), .m_End = N(E.m_Tip), .m_Use = use::EAR });
+        return L;
     }
 }
 #endif

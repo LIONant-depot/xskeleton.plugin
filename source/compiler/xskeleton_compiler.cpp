@@ -326,7 +326,7 @@ namespace xskeleton_compiler
             const auto Body = xskeleton_joints::ResolveBodyRig(m_Descriptor, SV, Names, Rest);     // (Auto: names, else shape; Custom: the Limbs list)
             const auto& Roles = Body.m_Roles; const auto& Rig = Body.m_Rig;
             for (const auto& W : Body.m_Why) LogMessage(xresource_pipeline::msg_type::WARNING, "Limbs: " + W);
-            const bool bHead = std::find(Roles.begin(), Roles.end(), std::uint8_t(xanimation::bone_slot::HEAD)) != Roles.end();
+            const bool bHead = std::ranges::any_of(Roles, [](std::uint8_t r) { using s = xanimation::bone_slot; return r == std::uint8_t(s::HEAD) || r == std::uint8_t(s::TAIL) || r == std::uint8_t(s::EAR) || r == std::uint8_t(s::PLAIN); });
             if (!Rig.valid() && !bHead)
             {
                 LogMessage(xresource_pipeline::msg_type::INFO, "Body roles: no hips with legs (by name or by shape) and no head: no warping, foot IK or look-at at runtime");
