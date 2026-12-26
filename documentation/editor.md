@@ -24,6 +24,9 @@ shadow map with a render pass on the window before the frame's UI is rendered.
 | Bone Hierarchy | every imported bone: Sock(et), Virt(ual), Del(ete), LOD and the weight in the active layer; double-click renames, right click for the menu. An edit applies to the whole selection when the bone is part of it |
 | Description | the descriptor |
 
+**Human** (in the viewport's own bar) stands a person of 1.8 m beside the model, with the model's height and its length written along two lines, in metres, or in centimetres under one. A fox whose shoulder stands at a person's chest is seen at once. To make a
+model smaller or larger, scale the skeleton (**PreTransform / Scale** in its Description, or the scale handles in the Skeleton editor): the skin and the clips that are bound to it follow when they are compiled.
+
 A new skeleton is brought to meters by itself (`AutoUnits`): by the units its file names or, when it names none, by its size. Its models and its animations follow
 it. A skeleton from before this keeps the size it has until `AutoUnits` is turned on.
 
