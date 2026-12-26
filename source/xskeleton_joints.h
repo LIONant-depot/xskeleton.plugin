@@ -286,6 +286,12 @@ namespace xskeleton_joints
                 B.m_Roles[std::size_t(L.m_Calf)]  = std::uint8_t(xanimation::bone_slot::CALF);
                 B.m_Roles[std::size_t(L.m_Foot)]  = std::uint8_t(xanimation::bone_slot::FOOT);
             }
+            // (a tail its shape does not give away, a monkey's that stands upright: by its name)
+            if (B.m_Rig.m_Hips >= 0)
+            {
+                xanimation::details::rigid_worlds W; xanimation::details::Worlds(SV, Rest, W);
+                if (xanimation::FindTail(SV, xanimation::MeasuredRig(SV, B.m_Rig, Rest), W.m_P, B.m_Roles).empty()) for (const int b : xanimation::NamedTail(SV, Names, B.m_Rig.m_Hips)) B.m_Roles[std::size_t(b)] = std::uint8_t(xanimation::bone_slot::TAIL);
+            }
             return B;
         }
         std::vector<xanimation::limb_def> L; L.reserve(D.m_Limbs.size());

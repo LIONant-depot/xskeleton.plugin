@@ -344,7 +344,8 @@ namespace xskeleton_compiler
             m_FinalSkeleton.m_pRoles = new std::uint8_t[N];
             std::copy(Roles.begin(), Roles.end(), m_FinalSkeleton.m_pRoles); m_BoneManifest.m_Roles.assign(Roles.begin(), Roles.end());     // (the anim package's compiler reads the same roles)
             std::string Legs; for (const auto& L : Rig.m_Legs) Legs += std::format(" {}>{}>{}", Names[L.m_Thigh], Names[L.m_Calf], Names[L.m_Foot]);
-            LogMessage(xresource_pipeline::msg_type::INFO, std::format("Body roles: hips {}, {} legs:{}; {} spine bones", Names[Rig.m_Hips], Rig.m_Legs.size(), Legs, Rig.m_Spine.size()));
+            int nTail = 0, iTail = -1; for (int i = 0; i < N; ++i) if (Roles[std::size_t(i)] == std::uint8_t(xanimation::bone_slot::TAIL)) { if (!nTail++) iTail = i; }
+            LogMessage(xresource_pipeline::msg_type::INFO, std::format("Body roles: hips {}, {} legs:{}; {} spine bones{}", Names[Rig.m_Hips], Rig.m_Legs.size(), Legs, Rig.m_Spine.size(), nTail ? std::format("; a tail of {} bones from {}", nTail, Names[std::size_t(iTail)]) : std::string()));
         }
 
         //--------------------------------------------------------------------------------------
