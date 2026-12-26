@@ -24,7 +24,7 @@ shadow map with a render pass on the window before the frame's UI is rendered.
 | Bone Hierarchy | every imported bone: Sock(et), Virt(ual), Del(ete), LOD and the weight in the active layer; double-click renames, right click for the menu. An edit applies to the whole selection when the bone is part of it |
 | Description | the descriptor |
 
-**Human** (in the viewport's own bar) stands a person of 1.8 m beside the model, with the model's height and its length written along two lines, in metres, or in centimetres under one. A fox whose shoulder stands at a person's chest is seen at once. To make a
+**Human** (in the viewport's own bar) stands a person of 1.8 m beside the model, with the model's height and its length written along two lines, in metres, or in centimetres under one. The camera moves back until both are in the picture, and returns when the person is hidden again; if you have moved it meanwhile, it stays where you put it. A fox whose shoulder stands at a person's chest is seen at once. To make a
 model smaller or larger, scale the skeleton (**PreTransform / Scale** in its Description, or the scale handles in the Skeleton editor): the skin and the clips that are bound to it follow when they are compiled.
 
 A new skeleton is brought to meters by itself (`AutoUnits`): by the units its file names or, when it names none, by its size. Its models and its animations follow
@@ -47,7 +47,7 @@ line. Names, paths and values are text, in quotes.
 | `ListOp -Path -Op Insert\|Delete\|Move -Index n [-ToIndex n]` | inserts, deletes or moves an element in the middle of a 1D array property (undoable); ordinal keys only |
 | `Save`, `Compile`, `Undo`, `Redo` | |
 | `CompileStatus [-Lines n]` | how the last compile went: state, unsaved changes, validation errors, the end of the log |
-| `SetCamera [-Yaw -Pitch -Distance -Target x,y,z]`, `GetCamera`, `FrameSubject` | the preview camera (degrees), read back, or refitted to the subject (view state, not undoable) |
+| `SetCamera [-Yaw -Pitch -Distance -Target x,y,z] [-Human true\|false]`, `GetCamera`, `FrameSubject` | the preview camera (degrees), read back, or refitted to the subject (view state, not undoable). `-Human`: the Human button |
 
 Picking casts a ray from the mouse against the bones' solid shapes on the CPU. (The E23 example also picks by drawing bone ids on the GPU; that
 is not part of the editor.)

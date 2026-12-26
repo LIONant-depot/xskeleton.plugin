@@ -1966,7 +1966,7 @@ namespace xskeleton_editor
                                   , [this](bool) { (void)EditModeCombo(); return true; }      // (R197: the mode leads the toolbar of the view where the editing happens)
                                   , [this](bool bHorizontal, float ButtonHeight)
                                     {
-                                        xeditor::scale_reference::Button(bHorizontal, ButtonHeight);
+                                        xeditor::scale_reference::Button(bHorizontal, ButtonHeight, &m_Scene.m_Distance);
                                         xeditor::transform_gizmo::Buttons(m_Gizmo, bHorizontal, ButtonHeight);
                                     });
         }
@@ -2138,6 +2138,7 @@ namespace xskeleton_editor
             {   // the human scale reference: 1.8 m beside the skeleton as drawn (the PreTransform being edited), scaled with the view
                 xmath::fvec3 BoxMin = m_Scaled[0].m_Position, BoxMax = BoxMin;
                 for (const auto& W : m_Scaled) { BoxMin = BoxMin.Min(W.m_Position); BoxMax = BoxMax.Max(W.m_Position); }
+                xeditor::scale_reference::FrameBeside(m_Scene.m_Distance, m_Scene.m_Target, m_Scene.m_View, Min, Avail, BoxMin, BoxMax, Scale);
                 xeditor::scale_reference::DrawBesideBox(*ImGui::GetWindowDrawList(), m_Scene.m_View.getW2C(), m_Scene.m_View.getPosition(), Min, Avail, BoxMin, BoxMax, Scale);
             }
             m_Scene.DrawOverlay();
