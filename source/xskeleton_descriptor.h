@@ -441,7 +441,10 @@ namespace xskeleton_desc
                         if (SrcChild.m_Name == Node.m_Bones[i].m_Name) { bStillAChild = true; break; }
                     if (bStillAChild) continue;
 
-                    Messages.push_back(std::format("WARNING: Bone [{}] no longer found under its parent in the imported skeleton - removing its override.", Node.m_Bones[i].m_Name));
+                    // (an entry that sets nothing, nor do any under it, goes without a word: it was only the tree of an earlier import)
+                    const std::function<bool(const bone&)> Sets = [&](const bone& B) { return !B.m_Rename.empty() || B.m_Type != bone_type::NORMAL || B.m_Kind != bone_kind::AUTO || B.m_bExpose || B.m_bDeleteBone
+                                                                                            || B.m_bKeepBone || B.m_LODLevel != 0 || B.m_Intent != bone_intent::AUTO || std::ranges::any_of(B.m_Bones, Sets); };
+                    if (Sets(Node.m_Bones[i])) Messages.push_back(std::format("WARNING: Bone [{}] no longer found under its parent in the imported skeleton - removing its override.", Node.m_Bones[i].m_Name));
                     Node.m_Bones.erase(Node.m_Bones.begin() + i);
                     --i;
                 }

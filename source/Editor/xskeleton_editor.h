@@ -968,9 +968,10 @@ namespace xskeleton_editor
                 if (xproperty::sprop::serializer::Stream(File, m_Details, Context)
                  || (m_Details.m_bCompactTree && m_Details.StreamCompactTree(File, m_Details.m_RootBone))) m_Details = {};
             }
-            const auto Before = m_Document.Snapshot();
-            pDesc->MergeWithDetails(m_Details);
-            if (m_Document.Snapshot() != Before) m_Document.m_bDirty = true;
+            // (the tree's one entry per bone is for browsing: the compiler matches overrides by name. Filling it in, or taking out an entry that set
+            // nothing, is no change of the person's: opening a skeleton made it "changed" at every open, and Save said "ok" for nothing, 2026-12-31 - the
+            // test skeleton held three empty entries of an earlier import. Only an override taken away, its bone gone from the import, is one to save)
+            if (!pDesc->MergeWithDetails(m_Details).empty()) m_Document.m_bDirty = true;
             RebuildNames();
 
             if (!std::filesystem::exists(m_Document.m_ResourcePath)) { m_ErrorMessage = "Not compiled yet: compile the skeleton to see it."; return; }
