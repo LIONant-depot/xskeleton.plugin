@@ -27,6 +27,11 @@ target_include_directories(${TARGET_PROJECT} PRIVATE $<BUILD_INTERFACE:${CMAKE_S
 
 add_subdirectory("build/dependency" "${CMAKE_CURRENT_BINARY_DIR}/xskeleton_compiler")
 
+# the compiler's translation unit passes MSVC's section limit in Debug (C1128), as xanim_package's does
+if(MSVC)
+  target_compile_options(${TARGET_PROJECT} PRIVATE /bigobj)
+endif()
+
 
 # copy the assimp dll into the project
 if(WIN32) # assimp dll (Linux links assimp statically, see xraw3d)
